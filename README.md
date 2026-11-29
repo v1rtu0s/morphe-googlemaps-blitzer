@@ -1,36 +1,82 @@
-<h1><img width="48" src="docs/icons/pin-ungoogled.png" alt="Ungoogled Maps patches" align="absmiddle"> Ungoogled Maps Patches</h1>
+<h1><img width="48" src="docs/icons/pin-ungoogled.png" alt="Ungoogled Maps + Blitzer.de" align="absmiddle"> Ungoogled Maps — Live Blitzer.de Edition</h1>
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Built for Morphe](https://img.shields.io/badge/Built%20for-Morphe-1E5AA8?style=flat-square)](https://morphe.software)
+[![Target Google Maps](https://img.shields.io/badge/Google%20Maps-26.36.04.973607363-34A853?style=flat-square)](docs/APK-SOURCES.md)
 
-Google Maps–only patch bundle for **Morphe Manager**, featuring live **Blitzer.de** mobile & fixed speed cameras, always-visible navigation map icons, route-locked alerts, and privacy/UI upgrades.
+A **Google Maps–only** patch bundle for **Morphe Manager** that builds live **Blitzer.de** speed camera detection, always-visible map icons, and an intelligent route-aware warning system **directly inside Google Maps**—alongside the full suite of Ungoogled Maps privacy, AMOLED, offline, and UI patches.
 
-## Add to Morphe Manager (Automatic Updates)
+No companion radar app, no floating system-alert windows, and no switching between apps while driving.
 
-1. Install [Morphe Manager](https://morphe.software) if you have not already.
-2. Open **Morphe Manager**, tap **Sources** in the bottom bar, and tap **+**.
-3. Select **Remote**, paste the source URL below, and tap **Add**:
+---
+
+## Install in Morphe Manager (Automatic Updates)
+
+1. Install [Morphe Manager](https://morphe.software) if you haven't already.
+2. Open **Morphe Manager**, go to the **Sources** tab in the bottom bar, and tap **+**.
+3. Select **Remote**, paste the URL below, and tap **Add**:
 
 ```text
 https://ais-pre-i7avvdpc5zhtnmqq5thnun-708518021291.europe-west2.run.app/patches-bundle.json
 ```
 
-Morphe Manager automatically fetches the latest compiled `.mpp` bundle from this URL and checks for updates whenever a new version is published.
+Morphe Manager automatically downloads the latest compiled `.mpp` bundle and notifies you whenever an updated build is published here.
 
-### Direct `.mpp` Download (Manual Local Import)
+<details>
+<summary>Prefer manual import? Direct <code>.mpp</code> download</summary>
+<br>
 
-If you prefer importing the bundle manually:
+- Download [`patches-latest.mpp`](https://ais-pre-i7avvdpc5zhtnmqq5thnun-708518021291.europe-west2.run.app/patches-latest.mpp).
+- In Morphe Manager, go to **Sources → + → Local** and select the downloaded file (or tap a newer `.mpp` from your Android file manager to update an existing local source in place).
 
-- Download the latest file: [`patches-latest.mpp`](https://ais-pre-i7avvdpc5zhtnmqq5thnun-708518021291.europe-west2.run.app/patches-latest.mpp)
-- In Morphe Manager, go to **Sources → + → Local** and select the downloaded `.mpp` file (or tap it in your Android file manager to update an existing local source).
+</details>
 
-## Patches
+---
+
+## Blitzer.de Integration & Intelligent Warning System
+
+### Speed Traps Inside Google Maps — At All Times
+- **Always visible on both the main map and turn-by-turn navigation**: Live mobile speed cameras, multi-day enforcement trailers, fixed cameras, red-light cameras, and section-control zones render directly onto Google Maps' canvas as clean speed-limit roundels—never disappearing during navigation, reroutes, panning, or route overview.
+- **On-route vs. surrounding visual hierarchy**: During navigation, traps along your active route stand out at full size and contrast, while nearby off-route traps stay clearly readable at slightly softer scale and opacity so you keep full situational awareness.
+- **Smart overlap decluttering & sheet occlusion**: Tightly clustered cameras collapse into compact `+N` badges when zoomed out instead of stacking unreadable text, and all map pins clip smoothly behind Google Maps' pull-up Place Sheet, Explore drawer, and search results.
+- **Rich Place Sheet details**: Tapping a camera shows the trap category, speed limit, street name, and live confirmation count directly in Maps' Place Sheet instead of raw coordinates.
+
+### Intelligent Route-Locked & Road-Matched Warnings
+- **Route-locked navigation alerts**: Hooks Google Maps' active driving route polyline so audio alerts, the top warning banner, and the vertical approach rail trigger **only** for traps actually along your driven path—filtering out cross-streets, bridges, and parallel roads.
+- **Free-drive Watcher Mode (no destination required)**: Tap the draggable radar button on the main map to arm background **Watcher Mode**. Using OpenStreetMap road-graph traversal, heading alignment, and one-way filtering, it follows the road you are driving and automatically wakes your screen with a live alert HUD when a trap is ahead.
+- **Speed-adaptive lookahead**: Dynamically adjusts warning distance based on your real-time speed (shorter in city traffic, extended lookahead on highways and Autobahns).
+- **Live navigation HUD & vertical distance rail**: Shows a high-contrast approach banner with live distance, ETA countdown, confirmation count, smooth progress bar, off-screen directional edge beacon, and a vertical approach rail tracking your car up to the trap (plus a split-second crimson edge flash when entering range).
+- **Pure 1 Hz OLED Power Saving (MinMode) support**: When using Google Maps' monochrome Power Saving navigation screen, speed trap pins and the alert card switch to pure black-and-white 1 Hz rendering with zero 60 Hz frame loops.
+- **Blitzer.de-style audio & voice alerts**: Choose between the classic crisp double beep, subtle chime, spoken `"Blitzer!"` voice warning, or silent visual-only alerts—always respecting Google Maps' navigation mute state.
+
+### Multi-Source Data & Battery Efficiency
+- **Blitzer.de regional scan + cluster drill-down**: Scans a ~32 km area around your map or route and automatically drills down into dense clusters for exact camera coordinates, with optional police/hazard dispatches and red-light filtering.
+- **Unified multi-source fusion**: Deduplicates and merges Blitzer.de mobile/fixed traps with OpenStreetMap fixed cameras and forwarded Waze alerts into a single clean map layer.
+- **Built for daily battery life**: Runs at **0 FPS** when the map is static, caches projection geometry and fused sources, and includes an in-app **Battery saver** toggle that auto-pauses parked Watcher Mode after 25 minutes, relaxes cruise GPS polling, and caps overlay refresh rates while keeping screen-wake alerts active.
+
+---
+
+## Enabling Speed Cameras After Patching
+
+1. Open your patched **Google Maps** app and tap your **profile/account icon**.
+2. Open **Waze & external data source** (or **Customization**).
+3. Enable **Mobile speed cameras**, choose your preferred **Alert sound**, and optionally turn on the **Watcher button on map** and **Battery saver**.
+
+---
+
+## All Included Google Maps Patches (35)
+
+In addition to live Blitzer.de speed cameras, this bundle includes all 35 Ungoogled Maps privacy, visual, and usability patches:
+
+- **Privacy & De-Googling**: Remove telemetry, remove unnecessary permissions, remove sign-in prompts, bypass Play Services checks, HTTP/Tor proxy routing, location provider toggle (Android / microG / Play Services), hide ads, sponsored pins, and Gemini AI clutter.
+- **Navigation & Driving**: Always-visible live Blitzer.de speed cameras, OpenStreetMap fixed cameras, Flock LPR camera alerts & BRouter avoidance, Waze alert forwarding, speeding chime, navigation zoom controls, Pixel Power Saving mode on any Android phone, any Android Auto media app + follow playing media.
+- **Display & Offline**: AMOLED pure-black theme, 120 Hz unlocked refresh rate, light map with dark menus, rectangle UI shapes, legacy flat pin icon, resizable unlimited offline map area downloads, and local on-device saved places + GPX Timeline (with optional microG-RE / original microG sign-in).
 
 <!-- PATCHES_START -->
 > **`v2.9.9-blitzer.7`**&nbsp;&nbsp;•&nbsp;&nbsp;Google Maps only&nbsp;&nbsp;•&nbsp;&nbsp;35 patches
 
-<details open>
-<summary><img src="docs/icons/pin-google.png" width="20" height="20" align="top"> Google Maps&nbsp;&nbsp;-&gt;&nbsp;&nbsp;<img src="docs/icons/pin-ungoogled.png" width="20" height="20" align="top"> Ungoogled Maps&nbsp;&nbsp;•&nbsp;&nbsp;35 patches</summary>
+<details>
+<summary><img src="docs/icons/pin-google.png" width="20" height="20" align="top"> Google Maps&nbsp;&nbsp;-&gt;&nbsp;&nbsp;<img src="docs/icons/pin-ungoogled.png" width="20" height="20" align="top"> Ungoogled Maps&nbsp;&nbsp;•&nbsp;&nbsp;35 patches (click to expand full table)</summary>
 <br>
 
 <p>
@@ -66,7 +112,7 @@ If you prefer importing the bundle manually:
 | [Location provider toggle](#location-provider-toggle) | Adds a Location source choice to the Customization screen: Android's own location providers, microG-RE's or Google Play services' fused provider. With Android, neither is ever asked for a location. A source that is missing or disabled is never used, so location keeps working without it. Also keeps the network (Wi-Fi/cell) provider registered when no fused provider answers, instead of GPS only, so a fix does not go stale indoors. | • Default to Play services location |
 | [Map region](#map-region) | Adds a Customization option to pick the country the map's names and borders are shown for. |  |
 | [Media panel can be closed](#media-panel-can-be-closed) | Navigation's media button stays above the media controls, so they can be closed again. |  |
-| [Mobile speed cameras via API](#mobile-speed-cameras-via-api) | Real-time mobile speed traps, enforcement trailers, and optional fixed/OSM/Waze cameras via Blitzer.de (~32 km regional scan + automatic cluster drill-down), always-visible map speed trap icons during navigation (on-route traps highlighted, surrounding traps subtly softened), strictly route-locked navigation alerts + live HUD, bottom-sheet occlusion, overlap decluttering, and main-map Watcher Mode with road-matched screen-on wakeup. |  |
+| [Mobile speed cameras via API](#mobile-speed-cameras-via-api) | Live Blitzer.de mobile & fixed speed traps directly inside Google Maps: always-visible map icons during both browsing and turn-by-turn navigation (on-route traps highlighted, off-route traps subtly softened), route-locked alerts + vertical approach distance rail + top HUD, OSM road-matched background Watcher Mode with automatic screen-on wakeup, overlap decluttering, bottom-sheet occlusion, 1 Hz OLED Power Saving support, and Battery saver mode. |  |
 | [Offline saved places](#offline-saved-places) | Save places without a Google account, kept only on the phone: Save opens Maps' own "Place saved" sheet (Want to go, Travel plans, Starred places, Favorites, your own lists, a note), and a "Local saved" row on the account sheet rebuilds Maps' You tab -- your recent places, your lists and labels (Home, Work, your own) -- with export and import (backup file, KML, Google Takeout's saved lists and Saved Places.json, several files or the whole Takeout .zip at once). It also has a Timeline: where the phone has been, grouped into days and visits, kept only on the phone, with GPX export. Recording is off until switched on there; it shows a notification while it runs. With Add microG-RE support, Maps' own Save keeps syncing to your account and Local saved instead copies the account's saved lists to the phone (Pull from Google account). |  |
 | [Power saving mode](#power-saving-mode) | Brings the Pixel-only power saving mode to every phone: while driving with navigation, press the power button and Maps shows only key information such as the next turn on a black screen. Turn it on or off in Settings > Navigation > Power saving mode. Pixels that have it built in keep Google's own version unless Power saving mode is turned on in Power Saving Options, a row on the account sheet under Customization, which also has: a navigation button that opens the power saving screen without locking the phone, switching to it by itself when idle, a speedometer on it, a lower frame rate, and its black map in navigation or all over Maps. |  |
 | [Proxy](#proxy) | Adds a Proxy screen to Customization that sends Maps' own traffic, map data included, through an HTTP proxy -- for example Orbot's (127.0.0.1:8118) to use Tor. Map data never falls back to a direct connection: if the proxy stops, Maps stops loading. Needs a recent Play services network engine (Cronet); Maps warns when it cannot take the proxy. |  |
@@ -87,6 +133,15 @@ Can't find an APK in Morphe Manager? See [where to get each APK](docs/APK-SOURCE
 
 <!-- PATCHES_END -->
 
-## Building
+---
 
-To build these patches yourself, follow the [Morphe documentation](https://github.com/MorpheApp/morphe-documentation) or run `bash scripts/build-v6-bundle.sh`.
+## Building From Source
+
+To rebuild the compiled `.mpp` bundle locally:
+
+```bash
+rm -f bundles/patches-2.9.9-blitzer-v7.mpp
+bash scripts/build-v6-bundle.sh
+```
+
+Based on [bearinmindcat/morphe-patches](https://github.com/bearinmindcat/morphe-patches) and built for [Morphe](https://morphe.software). Licensed under **GPL-3.0**.
