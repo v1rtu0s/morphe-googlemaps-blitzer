@@ -9,6 +9,8 @@ interface BundlePayload {
   sha256: string;
   createdAt: string;
   description: string;
+  repoUrl?: string;
+  deepLinkUrl?: string;
   sourceUrl: string;
   downloadUrl: string;
   latestUrl: string;
@@ -71,9 +73,15 @@ export function App() {
   const [copiedHash, setCopiedHash] = useState(false);
   const [showJson, setShowJson] = useState(false);
 
-  const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const sourceUrl = bundle?.sourceUrl || `${fallbackOrigin}/patches-bundle.json`;
-  const downloadUrl = bundle?.downloadUrl || `${fallbackOrigin}/patches-latest.mpp`;
+  const repoUrl = bundle?.repoUrl || 'github.com/v1rtu0s/morphe-googlemaps-blitzer';
+  const deepLinkUrl =
+    bundle?.deepLinkUrl || 'https://morphe.software/add-source?github=v1rtu0s/morphe-googlemaps-blitzer';
+  const sourceUrl =
+    bundle?.sourceUrl ||
+    'https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/patches-bundle.json';
+  const downloadUrl =
+    bundle?.downloadUrl ||
+    'https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/patches-2.9.9-blitzer-v7.mpp';
 
   useEffect(() => {
     let cancelled = false;
@@ -104,7 +112,7 @@ export function App() {
   }, []);
 
   const handleCopyUrl = async () => {
-    const ok = await copyText(sourceUrl);
+    const ok = await copyText(repoUrl);
     if (ok) {
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 2200);
@@ -193,14 +201,14 @@ export function App() {
           <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5">
             <div className="space-y-2">
               <label htmlFor="morphe-source-url" className="block text-sm font-medium text-slate-900">
-                Morphe remote source URL
+                Morphe remote source (GitHub repository)
               </label>
               <div className="flex flex-col sm:flex-row gap-3">
                 <input
                   id="morphe-source-url"
                   type="text"
                   readOnly
-                  value={sourceUrl}
+                  value={repoUrl}
                   onFocus={(e) => e.currentTarget.select()}
                   className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-400"
                 />
@@ -222,12 +230,33 @@ export function App() {
                   )}
                 </button>
               </div>
+              <p className="text-xs text-slate-500">
+                Direct JSON:{' '}
+                <a
+                  href={sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-slate-700 hover:text-slate-950 underline underline-offset-2 break-all"
+                >
+                  {sourceUrl}
+                </a>
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-sm">
               <a
+                href={deepLinkUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 font-medium text-slate-900 hover:text-slate-700 transition-colors whitespace-nowrap"
+              >
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                <span>Open in Morphe Manager</span>
+              </a>
+
+              <a
                 href={downloadUrl}
-                download={bundle?.filename || 'patches-latest.mpp'}
+                download={bundle?.filename || 'patches-2.9.9-blitzer-v7.mpp'}
                 className="inline-flex items-center gap-1.5 font-medium text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
@@ -246,16 +275,6 @@ export function App() {
                   <ChevronDown className="w-4 h-4" aria-hidden="true" />
                 )}
               </button>
-
-              <a
-                href="/patches-bundle.json"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap"
-              >
-                <span>Open raw JSON</span>
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
             </div>
 
             {showJson && (

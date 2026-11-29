@@ -12,22 +12,30 @@ No companion radar app, no floating system-alert windows, and no switching betwe
 
 ## Install in Morphe Manager (Automatic Updates)
 
+### Option 1 — One-Tap Add (on Android)
+If you already have [Morphe Manager](https://morphe.software) installed, tap below to add this source directly:
+
+**[➕ Add Ungoogled Maps (Blitzer.de) to Morphe Manager](https://morphe.software/add-source?github=v1rtu0s/morphe-googlemaps-blitzer)**
+
+### Option 2 — Add Manually in Morphe Manager
 1. Install [Morphe Manager](https://morphe.software) if you haven't already.
 2. Open **Morphe Manager**, go to the **Sources** tab in the bottom bar, and tap **+**.
-3. Select **Remote**, paste the URL below, and tap **Add**:
+3. Select **Remote**, paste the repository URL below, and tap **Add**:
 
 ```text
-https://ais-pre-i7avvdpc5zhtnmqq5thnun-708518021291.europe-west2.run.app/patches-bundle.json
+github.com/v1rtu0s/morphe-googlemaps-blitzer
 ```
 
-Morphe Manager automatically downloads the latest compiled `.mpp` bundle and notifies you whenever an updated build is published here.
+*(Direct metadata JSON URL if needed: `https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/patches-bundle.json`)*
+
+Morphe Manager automatically downloads the latest compiled `.mpp` bundle from GitHub and notifies you whenever a newer build is pushed here.
 
 <details>
 <summary>Prefer manual import? Direct <code>.mpp</code> download</summary>
 <br>
 
-- Download [`patches-latest.mpp`](https://ais-pre-i7avvdpc5zhtnmqq5thnun-708518021291.europe-west2.run.app/patches-latest.mpp).
-- In Morphe Manager, go to **Sources → + → Local** and select the downloaded file (or tap a newer `.mpp` from your Android file manager to update an existing local source in place).
+- Download [`patches-2.9.9-blitzer-v7.mpp`](https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/patches-2.9.9-blitzer-v7.mpp).
+- In Morphe Manager, go to **Sources → + → Local** and select the downloaded file (or open a newer `.mpp` from your Android file manager to update the existing local source in place).
 
 </details>
 

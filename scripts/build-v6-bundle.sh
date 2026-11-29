@@ -223,6 +223,26 @@ with zipfile.ZipFile(src_mpp, 'r') as zin, zipfile.ZipFile(tmp_dst, 'w', compres
 
 os.replace(tmp_dst, dst_mpp)
 print("Built", dst_mpp, "size =", os.path.getsize(dst_mpp))
+
+import datetime, json
+created_at = datetime.datetime.fromtimestamp(int(now_ms) / 1000, tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+date_only = created_at[:10]
+bundle_json_path = os.path.join('$ROOT_DIR', 'patches-bundle.json')
+bundle_filename = os.path.basename(dst_mpp)
+bundle_meta = {
+    'created_at': created_at,
+    'description': (
+        f'## [2.9.9-blitzer.7] ({date_only})\n\n'
+        'Ungoogled Maps and microG Maps: de-Googling, privacy, UI, and live Blitzer.de speed camera patches for Google Maps.'
+    ),
+    'download_url': f'https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/{bundle_filename}',
+    'signature_download_url': '',
+    'version': '2.9.9-blitzer.7',
+}
+with open(bundle_json_path, 'w', encoding='utf-8') as jf:
+    json.dump(bundle_meta, jf, indent=2, ensure_ascii=False)
+    jf.write('\n')
+print("Updated", bundle_json_path)
 PY
 
 echo "[verify] Listing patches loaded by Morphe CLI..."

@@ -9,6 +9,10 @@ import zlib from 'node:zlib';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLES_DIR = path.join(__dirname, 'bundles');
 const DEFAULT_BUNDLE_FILENAME = 'patches-2.9.9-blitzer-v7.mpp';
+const GITHUB_REPO = 'v1rtu0s/morphe-googlemaps-blitzer';
+const GITHUB_BRANCH = 'main';
+const GITHUB_RAW_BASE = `https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}`;
+const STATIC_BUNDLE_JSON_PATH = path.join(__dirname, 'patches-bundle.json');
 
 function resolveListenPort(): number {
   const portEq = process.argv.find((a) => a.startsWith('--port='));
@@ -226,20 +230,22 @@ function getBundleRecord(): BundleRecord | null {
   return cachedRecord;
 }
 
-function resolveRequestOrigin(req: express.Request): string {
-  const rawProto = req.get('x-forwarded-proto') || req.protocol || 'https';
-  const proto = rawProto.split(',')[0].trim();
-  const rawHost = req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`;
-  const host = rawHost.split(',')[0].trim();
-  return `${proto}://${host}`;
-}
-
-function buildMorpheBundleJson(record: BundleRecord, origin: string) {
+function buildMorpheBundleJson(record: BundleRecord) {
+  if (fs.existsSync(STATIC_BUNDLE_JSON_PATH)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(STATIC_BUNDLE_JSON_PATH, 'utf8'));
+      if (parsed && typeof parsed.download_url === 'string' && typeof parsed.version === 'string') {
+        return parsed;
+      }
+    } catch {
+      // fall through to generated payload
+    }
+  }
   const dateOnly = record.createdAt.slice(0, 10);
   return {
     created_at: record.createdAt,
     description: `## [${record.version}] (${dateOnly})\n\n${record.description}`,
-    download_url: `${origin}/${encodeURIComponent(record.filename)}`,
+    download_url: `${GITHUB_RAW_BASE}/bundles/${encodeURIComponent(record.filename)}`,
     signature_download_url: '',
     version: record.version,
   };
@@ -254,7 +260,7 @@ async function startServer() {
   });
 
   // Official Morphe Manager remote source JSON endpoint
-  app.get('/patches-bundle.json', async (req, res) => {
+  app.get('/patches-bundle.json', async (_req, res) => {
     try {
       await ensureBundlePresent();
       const record = getBundleRecord();
@@ -262,8 +268,7 @@ async function startServer() {
         res.status(503).json({ error: 'Patch bundle is not available yet.' });
         return;
       }
-      const origin = resolveRequestOrigin(req);
-      const payload = buildMorpheBundleJson(record, origin);
+      const payload = buildMorpheBundleJson(record);
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
@@ -304,7 +309,7 @@ async function startServer() {
   app.get(/^\/patches-[A-Za-z0-9._-]+\.mpp$/, streamBundle);
 
   // Lightweight info endpoint for the minimal web page
-  app.get('/api/bundle', async (req, res) => {
+  app.get('/api/bundle', async (_req, res) => {
     try {
       await ensureBundlePresent();
       const record = getBundleRecord();
@@ -312,7 +317,7 @@ async function startServer() {
         res.status(503).json({ error: 'Patch bundle is not available yet.' });
         return;
       }
-      const origin = resolveRequestOrigin(req);
+      const bundleJson = buildMorpheBundleJson(record);
       res.setHeader('Cache-Control', 'no-cache');
       res.json({
         name: record.name,
@@ -322,10 +327,12 @@ async function startServer() {
         sha256: record.sha256,
         createdAt: record.createdAt,
         description: record.description,
-        sourceUrl: `${origin}/patches-bundle.json`,
-        downloadUrl: `${origin}/${encodeURIComponent(record.filename)}`,
-        latestUrl: `${origin}/patches-latest.mpp`,
-        bundleJson: buildMorpheBundleJson(record, origin),
+        repoUrl: `github.com/${GITHUB_REPO}`,
+        deepLinkUrl: `https://morphe.software/add-source?github=${GITHUB_REPO}`,
+        sourceUrl: `${GITHUB_RAW_BASE}/patches-bundle.json`,
+        downloadUrl: `${GITHUB_RAW_BASE}/bundles/${encodeURIComponent(record.filename)}`,
+        latestUrl: `${GITHUB_RAW_BASE}/bundles/${encodeURIComponent(record.filename)}`,
+        bundleJson,
       });
     } catch (e: unknown) {
       res.status(500).json({
