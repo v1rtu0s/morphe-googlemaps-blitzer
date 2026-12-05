@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-05T17:48:21",
+  "created_at": "2026-12-05T19:53:36",
   "description": "## [2.9.9-blitzer.7] (2026-12-05)\n\nUngoogled Maps and microG Maps: de-Googling, privacy, UI, and live Blitzer.de speed camera patches for Google Maps.",
-  "download_url": "https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/patches-2.9.9-blitzer-v7.mpp",
+  "download_url": "https://github.com/v1rtu0s/morphe-googlemaps-blitzer/releases/download/v2.9.9-blitzer.7/patches-2.9.9-blitzer.7.mpp",
   "signature_download_url": "",
   "version": "2.9.9-blitzer.7"
 }
