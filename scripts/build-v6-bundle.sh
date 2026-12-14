@@ -117,6 +117,7 @@ def keep_class(fn: str) -> bool:
         'MobileSpeedCamerasPatch' in fn
         or 'SpeedCamerasPatch' in fn
         or 'SharedCameraCallerFingerprint' in fn
+        or fn.startswith('org/ungoogled/patches/maps/search/ads/')
     ):
         return False
     if fn.startswith('org/ungoogled/patches/maps/'):
@@ -154,6 +155,8 @@ java -Xmx512m \
   -cp "$TC_DIR/morphe-cli-all.jar:$B6_DIR/upstream_patches.jar:$TC_DIR/android_compile.jar" \
   patches/src/main/kotlin/org/ungoogled/patches/maps/ui/speed/SpeedCamerasPatch.kt \
   patches/src/main/kotlin/org/ungoogled/patches/maps/ui/speed/MobileSpeedCamerasPatch.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/search/ads/Fingerprints.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/search/ads/HideAdsPatch.kt \
   -d "$B6_DIR/kt_out"
 
 python3 -c "
