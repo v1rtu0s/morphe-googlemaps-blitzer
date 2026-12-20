@@ -690,6 +690,14 @@ public final class CustomizationActivity extends Activity {
             camsMap.setOnCheckedChangeListener((CompoundButton b, boolean on) -> SpeedCameras.setOnMap(this, on));
         }
 
+        if (Shapes.mobileSpeedCamerasPatched()) {
+            Switch carHud = new Switch(this);
+            carHud.setChecked(CarHud.on(this));
+            body.addView(toggleRow("Speed traps on the car display (experimental)",
+                    "Mirror the next speed trap to Android Auto as a navigation notification", carHud));
+            carHud.setOnCheckedChangeListener((CompoundButton b, boolean on) -> CarHud.setOn(this, on));
+        }
+
         if (Shapes.wazeAlertsPatched()) {
             sectionHeader(body, "Waze alerts bridge", true);
             Switch waze = new Switch(this);

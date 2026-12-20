@@ -376,9 +376,15 @@ final class MobileCameraOverlay {
         }
         if (cam == null) {
             clearNavAlertOnMain();
+            CarHud.clear(Shapes.appContext());
             return;
         }
         if (cam.id.equals(dismissedAlertId)) return;
+        if (passed) {
+            CarHud.clear(Shapes.appContext());
+        } else {
+            CarHud.show(Shapes.appContext(), cam, distM);
+        }
         boolean isNew = activeAlertCam == null || !activeAlertCam.id.equals(cam.id);
 
         activeAlertCam = cam;
@@ -424,6 +430,7 @@ final class MobileCameraOverlay {
     }
 
     private static void clearNavAlertOnMain() {
+        CarHud.clear(Shapes.appContext());
         activeAlertCam = null;
         activeAlertPassed = false;
         watcherAlertMode = false;
