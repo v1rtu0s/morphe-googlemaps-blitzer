@@ -1814,7 +1814,6 @@ public final class MobileSpeedCameras {
         RENDER_MODE = renderMode(c);
         MARKER_SIZE = markerSize(c);
         ICON_STYLE = iconStyle(c);
-        Steer.loadTransitMapLayer(c);
         if (ON && MOBILE_SOUND == Chime.SOUND_VOICE_BLITZER) {
             Chime.warmUpVoice(c);
         }
