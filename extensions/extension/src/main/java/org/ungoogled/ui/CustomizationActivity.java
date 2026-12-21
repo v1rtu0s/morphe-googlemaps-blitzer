@@ -155,6 +155,9 @@ public final class CustomizationActivity extends Activity {
                 Shapes.hideTabsPatched(), "Bottom tabs",
                 Shapes.hideDirectoryPatched(), "Suggestions",
                 Shapes.hideAiPatched(), "AI"));
+        section(body, PAGE_WAZE, names(
+                Shapes.mobileSpeedCamerasPatched(), "Speed traps",
+                Shapes.wazeAlertsPatched(), "Waze alerts"));
         section(body, PAGE_MISC, names(
                 Shapes.navZoomPatched(), "Zoom controls in navigation",
                 Shapes.betterOfflinePatched(), "Better offline maps",
