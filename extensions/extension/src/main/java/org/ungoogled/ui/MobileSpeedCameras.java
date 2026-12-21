@@ -5731,15 +5731,8 @@ public final class MobileSpeedCameras {
                     onRouteHighlight = isPointOnAnyCandidateRoute(cam.lat, cam.lng, navCandidateRoutes, 65.0);
                 }
             }
-            String listModeKey;
-            String listEmoji;
-            if (isAlertPin) {
-                listModeKey = "ungoogled:mobile:alert:" + iconStyle + ":" + cam.kind;
-                listEmoji = "\uD83D\uDEA8";
-            } else {
-                listModeKey = "ungoogled:mobile:" + iconStyle + ":" + cam.kind;
-                listEmoji = emoji(cam.kind);
-            }
+            String listModeKey = "ungoogled:mobile:" + iconStyle + ":" + cam.kind;
+            String listEmoji = emoji(cam.kind);
             Object list = lists.get(listModeKey);
             if (list == null && !lists.containsKey(listModeKey)) {
                 list = SavedOnMap.cachedListInfo(
@@ -5783,35 +5776,25 @@ public final class MobileSpeedCameras {
             return "";
         }
         if (size == MARKER_SIZE_COMPACT) {
-            String base = !speedNum.isEmpty() ? speedNum : shortKindWord(cam.kind);
-            return (isAlertPin || onRoute) ? ("\uD83D\uDEA8 " + base) : base;
+            return !speedNum.isEmpty() ? speedNum : shortKindWord(cam.kind);
         }
         if (size == MARKER_SIZE_LARGE) {
             String full = label(cam);
-            if (isAlertPin || onRoute) {
-                return "\uD83D\uDEA8 " + full + " · ON ROUTE";
-            }
-            return "\u26A0 " + full;
+            return (isAlertPin || onRoute) ? (full + " · ON ROUTE") : full;
         }
         // MARKER_SIZE_STANDARD: ultra-scannable speed limit front-and-center
-        String base;
         if (!speedNum.isEmpty()) {
             if (cam.kind == KIND_MOBILE_REDLIGHT) {
-                base = speedNum + " · Red light";
+                return speedNum + " · Red light";
             } else if (cam.kind == KIND_TRAILER) {
-                base = speedNum + " · Trailer";
+                return speedNum + " · Trailer";
             } else if (cam.kind == KIND_MOBILE_DISTANCE) {
-                base = speedNum + " · Distance";
+                return speedNum + " · Distance";
             } else {
-                base = speedNum + " km/h";
+                return speedNum + " km/h";
             }
-        } else {
-            base = shortKindWord(cam.kind);
         }
-        if (isAlertPin || onRoute) {
-            return "\uD83D\uDEA8 " + base;
-        }
-        return base;
+        return shortKindWord(cam.kind);
     }
 
     private static List<MobileCamera> selectVisible(boolean nav) {
