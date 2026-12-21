@@ -3331,6 +3331,7 @@ final class MobileCameraOverlay {
         private final Paint clusterText = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint.FontMetrics fm = new Paint.FontMetrics();
         private final Path edgeArrowPath = new Path();
+        private final Path octPath = new Path();
         private final RectF distPillRect = new RectF();
         private final RectF clusterRect = new RectF();
 
@@ -4005,10 +4006,9 @@ final class MobileCameraOverlay {
                 float scaleMul = isSurroundingNav ? (isNav ? 0.86f : 0.84f) : 1.0f;
                 int pinAlpha = isSurroundingNav ? (isNav ? 214 : 206) : 255;
 
-                boolean isPolice = cam.kind == MobileSpeedCameras.KIND_POLICE;
                 int ringColor = mono
                         ? (isSurroundingNav ? 0xFFDADCE0 : 0xFFFFFFFF)
-                        : (isPolice ? 0xFF1A73E8 : 0xFFD93025);
+                        : MobileSpeedCameras.badgeRingColor(cam.kind);
 
                 if (isPrimary && !mono) {
                     // Smooth cubic-out expanding ground target ring centered on the exact street coordinate (sx, sy)
@@ -4039,23 +4039,80 @@ final class MobileCameraOverlay {
                 anchorPaint.setAlpha(pinAlpha);
                 canvas.drawCircle(sx, sy, (isPrimary ? 2.6f : 1.85f) * d * persp * scaleMul, anchorPaint);
 
-                // Pure OLED monochrome white-on-black roundel in MinMode/B&W theme; crisp haloed color roundel normally
-                if (!mono) {
-                    shadowPaint.setAlpha(isSurroundingNav ? 34 : 46);
-                    canvas.drawCircle(bx, by + 1.5f * d * persp * scaleMul, r + 1.8f * d * persp * scaleMul, shadowPaint);
-                }
-                float outerR = r + 1.15f * d * persp * scaleMul;
-                canvas.drawCircle(bx, by, outerR, badgeFill);
-                if (!mono) {
-                    outerRimPaint.setColor(dark ? 0x38000000 : 0x26000000);
-                    outerRimPaint.setAlpha(isSurroundingNav ? 34 : (dark ? 56 : 38));
-                    canvas.drawCircle(bx, by, outerR, outerRimPaint);
-                }
+                // Pure OLED monochrome white-on-black roundel in MinMode/B&W theme; crisp color-coded geometric badge normally
                 float userScale = MobileSpeedCameras.overlayMarkerScale();
-                badgeRing.setStrokeWidth((isPrimary ? (mono ? 3.1f : 2.9f) : (mono ? 2.4f : 2.3f)) * d * persp * scaleMul * userScale);
-                badgeRing.setColor(ringColor);
-                badgeRing.setAlpha(pinAlpha);
-                canvas.drawCircle(bx, by, r - badgeRing.getStrokeWidth() * 0.5f, badgeRing);
+                float ringSw = (isPrimary ? (mono ? 3.1f : 2.9f) : (mono ? 2.4f : 2.3f)) * d * persp * scaleMul * userScale;
+                float outerR = r + 1.15f * d * persp * scaleMul;
+                if (cam.kind == MobileSpeedCameras.KIND_TRAILER) {
+                    float sr = outerR * 0.94f;
+                    float cr = sr * 0.34f;
+                    if (!mono) {
+                        shadowPaint.setAlpha(isSurroundingNav ? 34 : 46);
+                        canvas.drawRoundRect(bx - sr, by - sr + 1.5f * d * persp * scaleMul, bx + sr, by + sr + 1.5f * d * persp * scaleMul, cr, cr, shadowPaint);
+                    }
+                    canvas.drawRoundRect(bx - sr, by - sr, bx + sr, by + sr, cr, cr, badgeFill);
+                    if (!mono) {
+                        outerRimPaint.setColor(dark ? 0x38000000 : 0x26000000);
+                        outerRimPaint.setAlpha(isSurroundingNav ? 34 : (dark ? 56 : 38));
+                        canvas.drawRoundRect(bx - sr, by - sr, bx + sr, by + sr, cr, cr, outerRimPaint);
+                    }
+                    float ir = r * 0.94f - ringSw * 0.5f;
+                    float icr = ir * 0.32f;
+                    badgeRing.setStrokeWidth(ringSw);
+                    badgeRing.setColor(ringColor);
+                    badgeRing.setAlpha(pinAlpha);
+                    canvas.drawRoundRect(bx - ir, by - ir, bx + ir, by + ir, icr, icr, badgeRing);
+                } else if (cam.kind == MobileSpeedCameras.KIND_MOBILE_REDLIGHT) {
+                    octPath.reset();
+                    for (int k = 0; k < 8; k++) {
+                        double ang = Math.PI / 8.0 + k * (Math.PI / 4.0);
+                        float px = bx + (float) Math.cos(ang) * outerR * 1.04f;
+                        float py = by + (float) Math.sin(ang) * outerR * 1.04f;
+                        if (k == 0) octPath.moveTo(px, py); else octPath.lineTo(px, py);
+                    }
+                    octPath.close();
+                    if (!mono) {
+                        shadowPaint.setAlpha(isSurroundingNav ? 34 : 46);
+                        canvas.save();
+                        canvas.translate(0f, 1.5f * d * persp * scaleMul);
+                        canvas.drawPath(octPath, shadowPaint);
+                        canvas.restore();
+                    }
+                    canvas.drawPath(octPath, badgeFill);
+                    if (!mono) {
+                        outerRimPaint.setColor(dark ? 0x38000000 : 0x26000000);
+                        outerRimPaint.setAlpha(isSurroundingNav ? 34 : (dark ? 56 : 38));
+                        canvas.drawPath(octPath, outerRimPaint);
+                    }
+                    float ir = (r - ringSw * 0.5f) * 1.04f;
+                    octPath.reset();
+                    for (int k = 0; k < 8; k++) {
+                        double ang = Math.PI / 8.0 + k * (Math.PI / 4.0);
+                        float px = bx + (float) Math.cos(ang) * ir;
+                        float py = by + (float) Math.sin(ang) * ir;
+                        if (k == 0) octPath.moveTo(px, py); else octPath.lineTo(px, py);
+                    }
+                    octPath.close();
+                    badgeRing.setStrokeWidth(ringSw);
+                    badgeRing.setColor(ringColor);
+                    badgeRing.setAlpha(pinAlpha);
+                    canvas.drawPath(octPath, badgeRing);
+                } else {
+                    if (!mono) {
+                        shadowPaint.setAlpha(isSurroundingNav ? 34 : 46);
+                        canvas.drawCircle(bx, by + 1.5f * d * persp * scaleMul, r + 1.8f * d * persp * scaleMul, shadowPaint);
+                    }
+                    canvas.drawCircle(bx, by, outerR, badgeFill);
+                    if (!mono) {
+                        outerRimPaint.setColor(dark ? 0x38000000 : 0x26000000);
+                        outerRimPaint.setAlpha(isSurroundingNav ? 34 : (dark ? 56 : 38));
+                        canvas.drawCircle(bx, by, outerR, outerRimPaint);
+                    }
+                    badgeRing.setStrokeWidth(ringSw);
+                    badgeRing.setColor(ringColor);
+                    badgeRing.setAlpha(pinAlpha);
+                    canvas.drawCircle(bx, by, r - ringSw * 0.5f, badgeRing);
+                }
 
                 String glyph = cam.badgeGlyph;
                 float ts = (glyph.length() >= 3 ? (isPrimary ? 9.4f : 7.8f) : (isPrimary ? 11.0f : 9.2f)) * d * persp * scaleMul * userScale;
@@ -4360,7 +4417,7 @@ final class MobileCameraOverlay {
                 float sr = 7.0f * d;
                 canvas.drawCircle(spineX, secY, sr + 0.8f * d, badgeFill);
                 badgeRing.setStrokeWidth(2.0f * d);
-                badgeRing.setColor(0xFFF9AB00);
+                badgeRing.setColor(MobileSpeedCameras.badgeRingColor(mkr.cam.kind));
                 canvas.drawCircle(spineX, secY, sr - 1.0f * d, badgeRing);
                 String sGlyph = mkr.cam.badgeGlyph;
                 badgeText.setColor(0xFF1F1F1F);
@@ -4387,7 +4444,7 @@ final class MobileCameraOverlay {
             canvas.drawCircle(spineX, camY, nodeR + 1.0f * d, badgeFill);
             int ringColor = showPassed
                     ? 0xFF1E8E3E
-                    : (cam.kind == MobileSpeedCameras.KIND_POLICE ? 0xFF1A73E8 : 0xFFD93025);
+                    : MobileSpeedCameras.badgeRingColor(cam.kind);
             badgeRing.setStrokeWidth(2.9f * d);
             badgeRing.setColor(ringColor);
             canvas.drawCircle(spineX, camY, nodeR - 1.45f * d, badgeRing);
@@ -4883,7 +4940,7 @@ final class MobileCameraOverlay {
             float rcy = contentMidY;
             int ringColor = showPassed
                     ? 0xFF1E8E3E
-                    : (cam.kind == MobileSpeedCameras.KIND_POLICE ? 0xFF1A73E8 : 0xFFD93025);
+                    : MobileSpeedCameras.badgeRingColor(cam.kind);
             canvas.drawCircle(rcx, rcy + 1.0f * d, r + 0.8f * d, shadowInner);
             canvas.drawCircle(rcx, rcy, r, roundelFill);
             roundelRing.setColor(ringColor);
