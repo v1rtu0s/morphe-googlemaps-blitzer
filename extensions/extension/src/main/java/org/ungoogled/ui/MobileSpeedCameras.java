@@ -88,6 +88,7 @@ public final class MobileSpeedCameras {
     public static final String KEY_DEBUG_HUD = "mobile_speed_cameras_debug_hud";
     public static final String KEY_MOBILE_SOUND = "mobile_speed_cameras_sound";
     public static final String KEY_WATCHER = "mobile_speed_cameras_watcher";
+    public static final String KEY_AA_ALERTS = "mobile_speed_cameras_aa_alerts";
     public static final String KEY_BATTERY_SAVER = "mobile_speed_cameras_battery_saver";
     public static final String KEY_RENDER_MODE = "mobile_speed_cameras_render_mode";
     public static final String KEY_MARKER_SIZE = "mobile_speed_cameras_marker_size";
@@ -384,7 +385,7 @@ public final class MobileSpeedCameras {
         }
     }
 
-    static volatile boolean ON, MAP, MAP_BUTTON, NAV, FILTER_REDLIGHT, POLICE, DEBUG_HUD, WATCHER, BATTERY_SAVER;
+    static volatile boolean ON, MAP, MAP_BUTTON, NAV, FILTER_REDLIGHT, POLICE, DEBUG_HUD, WATCHER, AA_ALERTS, BATTERY_SAVER;
     static volatile int PROFILE = PROFILE_BALANCED;
     static volatile int MIN_CONFIRMS_IDX = 0;
     static volatile int SOURCE_MODE = SOURCE_BLITZER_MOBILE;
@@ -1470,6 +1471,10 @@ public final class MobileSpeedCameras {
         return prefs(c).getBoolean(KEY_WATCHER, false);
     }
 
+    public static boolean aaAlerts(Context c) {
+        return prefs(c).getBoolean(KEY_AA_ALERTS, true);
+    }
+
     public static boolean batterySaver(Context c) {
         return prefs(c).getBoolean(KEY_BATTERY_SAVER, false);
     }
@@ -1586,6 +1591,27 @@ public final class MobileSpeedCameras {
         }
         changedSettings(c, false);
         MobileWatcherService.sync(c);
+    }
+
+    public static void setAaAlerts(Context c, boolean on) {
+        prefs(c).edit().putBoolean(KEY_AA_ALERTS, on).commit();
+        AA_ALERTS = ON && on;
+        if (!on) {
+            MobileWatcherService.cancelAaAlert(c);
+        }
+    }
+
+    public static boolean triggerTestAaAlert(Context c) {
+        if (c == null) return false;
+        long nowWall = System.currentTimeMillis();
+        MobileCamera testCam = new MobileCamera(
+                "debug:aa_test",
+                0.0, 0.0, KIND_MOBILE_SPEED, "50 km/h", 50,
+                "Test Road (Android Auto preview)", 5,
+                nowWall - 5 * 60_000L, nowWall - 60_000L,
+                "Preview", ORIGIN_BLITZER, nowWall);
+        Chime.mobileCamera(true);
+        return MobileWatcherService.postAaAlert(c, testCam, 350.0, "ROAD AHEAD");
     }
 
     public static void setBatterySaver(Context c, boolean on) {
@@ -1767,6 +1793,7 @@ public final class MobileSpeedCameras {
         watcherWakeDistM = 0.0;
         watcherWakeElapsed = 0L;
         watcherWakeReason = "";
+        MobileWatcherService.cancelAaAlert(Shapes.appContext());
         invalidateMemoizedLists();
         MobileCameraOverlay.onSettingsOrStateChanged();
     }
@@ -1900,6 +1927,7 @@ public final class MobileSpeedCameras {
         DEBUG_HUD = debugHud(c);
         MOBILE_SOUND = mobileSound(c);
         WATCHER = ON && watcher(c);
+        AA_ALERTS = ON && aaAlerts(c);
         BATTERY_SAVER = batterySaver(c);
         RENDER_MODE = renderMode(c);
         MARKER_SIZE = markerSize(c);
@@ -8385,12 +8413,17 @@ public final class MobileSpeedCameras {
 
         boolean screenOn = isScreenInteractive(c);
         boolean appFg = isAppForeground();
+        boolean carMode = MobileWatcherService.isCarMode(c);
         android.util.Log.i("UA", "watcher road-match (" + matchKind + " / " + matchReason + "): "
                 + label(bestCam) + " at " + Math.round(bestDistM) + " m"
-                + " (screenOn=" + screenOn + ", appFg=" + appFg + ")");
+                + " (screenOn=" + screenOn + ", appFg=" + appFg + ", carMode=" + carMode + ")");
 
         Chime.mobileCamera(true);
-        if (!screenOn || !appFg) {
+        boolean aaPosted = false;
+        if (AA_ALERTS && (carMode || !appFg)) {
+            aaPosted = MobileWatcherService.postAaAlert(c, bestCam, bestDistM, matchReason);
+        }
+        if ((!screenOn || !appFg) && !(carMode && aaPosted)) {
             MobileWatcherService.wakeAndShowMaps(c, bestCam);
         }
         MobileCameraOverlay.onWatcherWakeTriggered();
