@@ -1,7 +1,0 @@
-{
-  "created_at": "2026-12-23T15:52:57",
-  "description": "## [2.10.0-dev.1] (2026-12-23)\n\nLive Blitzer.de speed cameras, route-preview & turn-by-turn warnings, Watcher Mode, plus full Ungoogled Maps & microG-RE patches for Google Maps.",
-  "download_url": "https://github.com/v1rtu0s/morphe-googlemaps-blitzer/releases/download/v2.10.0-dev.1/patches-2.10.0-dev.1.mpp",
-  "signature_download_url": "",
-  "version": "2.10.0-dev.1"
-}

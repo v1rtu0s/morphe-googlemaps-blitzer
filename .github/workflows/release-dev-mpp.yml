@@ -1,7 +1,7 @@
 name: Build and Release Dev Patch Bundle
 
 # Dev channel for Morphe Manager. A source added from this repository's `dev` branch reads
-# dev/patches-bundle.json, which points at the release published here.
+# patches-bundle.json from the root of that branch, which points at the release published here.
 #
 # The version line is kept separate from the stable one (2.9.9-blitzer.N) and sorts above it,
 # so Morphe's version comparison prefers a dev build over the stable release it replaces:
@@ -57,7 +57,8 @@ jobs:
 
           # The dev line, kept apart from the stable 2.9.9-blitzer.N one.
           current = '2.10.0-dev.0'
-          dev_manifest = 'dev/patches-bundle.json'
+          # The manifest at the repository root, which is the one the `dev` branch serves.
+          dev_manifest = 'patches-bundle.json'
           if os.path.exists(dev_manifest):
               try:
                   current = json.load(open(dev_manifest, encoding='utf-8')).get('version', current)
@@ -93,7 +94,7 @@ jobs:
           BUNDLE_VERSION: ${{ steps.meta.outputs.version }}
           BUNDLE_FILENAME: ${{ steps.meta.outputs.filename }}
           BUNDLE_DOWNLOAD_URL: ${{ steps.meta.outputs.download_url }}
-          BUNDLE_MANIFEST: 'dev/patches-bundle.json'
+          BUNDLE_MANIFEST: 'patches-bundle.json'
         run: |
           bash scripts/build-v6-bundle.sh
           test -s "bundles/${BUNDLE_FILENAME}"
@@ -147,19 +148,19 @@ jobs:
               --prerelease
           fi
 
-      - name: Update dev/patches-bundle.json
+      - name: Update patches-bundle.json on the dev branch
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dev/patches-bundle.json
+          git add patches-bundle.json
           if git diff --cached --quiet; then
-            echo "dev/patches-bundle.json already up to date"
+            echo "patches-bundle.json already up to date"
             exit 0
           fi
-          git commit -m "chore(release): update dev patches-bundle.json for ${TAG} [skip ci]"
+          git commit -m "chore(release): update patches-bundle.json for ${TAG} [skip ci]"
           git checkout -- bundles/ 2>/dev/null || true
           git pull --rebase origin dev
           git push origin HEAD:dev

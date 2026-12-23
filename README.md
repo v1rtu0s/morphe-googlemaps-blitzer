@@ -45,6 +45,7 @@ version line.
   ```
   https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/dev/patches-bundle.json
   ```
+  or simply `github.com/v1rtu0s/morphe-googlemaps-blitzer/tree/dev`.
 - A source added from the `dev` branch turns on its **Pre-release patches** toggle by itself. The
   **Update** button on the source card then fetches the newest dev build.
 - The dev and the stable source cannot be installed at the same time: Morphe knows a repository

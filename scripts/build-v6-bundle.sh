@@ -8,7 +8,8 @@ BUNDLE_VERSION="${BUNDLE_VERSION:-2.9.9-blitzer.7}"
 BUNDLE_FILENAME="${BUNDLE_FILENAME:-patches-2.9.9-blitzer-v7.mpp}"
 BUNDLE_DOWNLOAD_URL="${BUNDLE_DOWNLOAD_URL:-https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/${BUNDLE_FILENAME}}"
 # Which manifest the build writes. The stable build writes the repository root manifest that the
-# `main` branch serves; the dev build writes dev/patches-bundle.json, which the `dev` branch serves.
+# `main` branch serves; the dev build writes the same root manifest on the `dev` branch, which is
+# where Morphe reads a dev source's bundle from.
 BUNDLE_MANIFEST="${BUNDLE_MANIFEST:-patches-bundle.json}"
 FORCE_REBUILD="${FORCE_REBUILD:-0}"
 
