@@ -520,7 +520,14 @@ public final class SpeedCameras {
                 ? cam.limit.replace(" km/h", "").replace(" mph", "").trim()
                 : "";
         if (size == MobileSpeedCameras.MARKER_SIZE_MINIMAL) {
-            return "";
+            // Never hand Maps an empty title: an unnamed personal place is drawn as its raw
+            // "lat,lng" coordinates. Keep the small icon but give the pin its category name.
+            switch (cam.kind) {
+                case RED_LIGHT: return "Red light";
+                case STOP: return "Stop cam";
+                case PLATE: return "Flock";
+                default: return !speedNum.isEmpty() ? speedNum : "Fixed cam";
+            }
         }
         if (size == MobileSpeedCameras.MARKER_SIZE_COMPACT) {
             if (!speedNum.isEmpty()) return speedNum;
