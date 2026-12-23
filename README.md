@@ -35,6 +35,24 @@ github.com/v1rtu0s/morphe-googlemaps-blitzer
 Morphe Manager automatically downloads the latest compiled `.mpp` bundle from GitHub and notifies you whenever a newer build is pushed here.
 
 <details>
+<summary>Want the development builds instead?</summary>
+<br>
+
+The `dev` branch carries the work in progress and publishes its own bundles under a `2.10.0-dev.N`
+version line.
+
+- In Morphe Manager, go to **Sources → + → Remote** and paste:
+  ```
+  https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/dev/patches-bundle.json
+  ```
+- A source added from the `dev` branch turns on its **Pre-release patches** toggle by itself. The
+  **Update** button on the source card then fetches the newest dev build.
+- The dev and the stable source cannot be installed at the same time: Morphe knows a repository
+  by its repository, so both URLs name one source. Delete the stable source first to switch.
+
+</details>
+
+<details>
 <summary>Prefer manual import? Direct <code>.mpp</code> download</summary>
 <br>
 

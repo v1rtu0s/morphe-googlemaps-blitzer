@@ -7,6 +7,9 @@ cd "$ROOT_DIR"
 BUNDLE_VERSION="${BUNDLE_VERSION:-2.9.9-blitzer.7}"
 BUNDLE_FILENAME="${BUNDLE_FILENAME:-patches-2.9.9-blitzer-v7.mpp}"
 BUNDLE_DOWNLOAD_URL="${BUNDLE_DOWNLOAD_URL:-https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/${BUNDLE_FILENAME}}"
+# Which manifest the build writes. The stable build writes the repository root manifest that the
+# `main` branch serves; the dev build writes dev/patches-bundle.json, which the `dev` branch serves.
+BUNDLE_MANIFEST="${BUNDLE_MANIFEST:-patches-bundle.json}"
 FORCE_REBUILD="${FORCE_REBUILD:-0}"
 
 DST_MPP="$ROOT_DIR/bundles/${BUNDLE_FILENAME}"
@@ -245,7 +248,7 @@ print("Built", dst_mpp, "size =", os.path.getsize(dst_mpp))
 import datetime, json
 created_at = datetime.datetime.fromtimestamp(int(now_ms) / 1000, tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
 date_only = created_at[:10]
-bundle_json_path = os.path.join('$ROOT_DIR', 'patches-bundle.json')
+bundle_json_path = os.path.join('$ROOT_DIR', '$BUNDLE_MANIFEST')
 bundle_meta = {
     'created_at': created_at,
     'description': (
@@ -257,6 +260,7 @@ bundle_meta = {
     'signature_download_url': '',
     'version': '$BUNDLE_VERSION',
 }
+os.makedirs(os.path.dirname(bundle_json_path), exist_ok=True)
 with open(bundle_json_path, 'w', encoding='utf-8') as jf:
     json.dump(bundle_meta, jf, indent=2, ensure_ascii=False)
     jf.write('\n')
