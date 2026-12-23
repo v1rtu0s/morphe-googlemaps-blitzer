@@ -14,7 +14,9 @@ final class EmojiIcon extends Drawable {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     EmojiIcon(String emoji) {
-        this.emoji = emoji;
+        // An empty or placeholder emoji would be drawn by Maps as a bare "?" marker. Keep a real
+        // symbol so an icon that failed to resolve still reads as a camera rather than a mystery.
+        this.emoji = (emoji == null || emoji.isEmpty() || "?".equals(emoji)) ? "\uD83D\uDCF7" : emoji;
         paint.setTextAlign(Paint.Align.CENTER);
     }
 

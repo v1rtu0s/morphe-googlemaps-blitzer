@@ -920,11 +920,13 @@ public final class MobileSpeedCameras {
         }
         if (best != null) return best;
 
-        int minConfs = CONFIRM_THRESHOLDS[MIN_CONFIRMS_IDX];
+        // Identification of a pin the user actually tapped must never depend on display filters.
+        // A red-light camera, for example, is hidden from the marker list by FILTER_REDLIGHT, so
+        // filtering here left it unidentified: Maps then showed its raw coordinates and a "?"
+        // fallback icon in the Place Sheet. Search the full cache with no type/confirmation filter.
         List<MobileCamera> all = withLiveExternalSources(cached, lat, lng);
         for (int i = 0; i < all.size(); i++) {
             MobileCamera c = all.get(i);
-            if (!passesTypeAndConfirmFilter(c, minConfs, FILTER_REDLIGHT, POLICE)) continue;
             double d = distMeters(lat, lng, c.lat, c.lng);
             if (d <= bestDist) {
                 bestDist = d;
@@ -940,13 +942,19 @@ public final class MobileSpeedCameras {
         if (t.isEmpty()) return false;
         if (parseCoordinatesFromText(t) != null) return true;
         String low = t.toLowerCase(Locale.ROOT);
+        // A pin whose title or icon Maps could not render shows up as a bare "?" placeholder.
+        // Treat it like any other unnamed pin so the Place Sheet resolves to the trap's real
+        // label and category instead of leaving the raw coordinates on screen.
+        if ("?".equals(t) || "??".equals(t) || "uncertain".equals(low)) return true;
         return "dropped pin".equals(low)
                 || "gesetzte markierung".equals(low)
                 || "markierung".equals(low)
                 || "selected pin".equals(low)
                 || "repère placé".equals(low)
                 || "chincheta colocada".equals(low)
-                || "segnaposto inserito".equals(low);
+                || "segnaposto inserito".equals(low)
+                || "unknown place".equals(low)
+                || "unbekannt".equals(low);
     }
 
     /**
@@ -5424,10 +5432,18 @@ public final class MobileSpeedCameras {
             boolean partlyFixed = infoObj != null
                     && ("1".equals(optStr(infoObj, "partly_fixed")) || infoObj.optInt("partly_fixed", 0) == 1);
             String rawVmax = optStr(p, "vmax");
-            boolean redLightHint = "rot".equalsIgnoreCase(rawVmax)
-                    || typeNum == 2
-                    || typeNum == 107
-                    || typeNum == 111;
+            // Blitzer.de's info.kind is authoritative: "Ampel" is a red-light camera,
+            // "Geschwindigkeit" a speed camera. The old numeric guess treated type 107 as
+            // red-light even though the API returns it as a speed camera ("Geschwindigkeit",
+            // vmax 50), mislabelling those pins. Only fall back to the numeric hints when
+            // the API sends no kind.
+            String infoKind = infoObj != null ? optStr(infoObj, "kind").trim().toLowerCase(Locale.ROOT) : "";
+            boolean kindSaysRedLight = infoKind.contains("ampel") || infoKind.contains("red")
+                    || infoKind.contains("licht") || infoKind.contains("traffic");
+            boolean kindSaysSpeed = infoKind.contains("geschwindigkeit") || infoKind.contains("speed");
+            boolean redLightHint = kindSaysRedLight
+                    || (!kindSaysSpeed && ("rot".equalsIgnoreCase(rawVmax)
+                            || typeNum == 2 || typeNum == 111));
 
             int kind;
             if ("vwd".equals(typeStr) || "vwda".equals(typeStr)) {
@@ -5817,7 +5833,10 @@ public final class MobileSpeedCameras {
             if (isAlertPin || onRoute) {
                 return !speedNum.isEmpty() ? speedNum : shortKindWord(cam.kind);
             }
-            return "";
+            // Never hand Maps an empty title: an unnamed personal place is drawn as its raw
+            // "lat,lng" coordinates. In Minimal mode keep the icon small but still give the pin
+            // a short category name so it identifies itself in the Place Sheet.
+            return shortKindWord(cam.kind);
         }
         if (size == MARKER_SIZE_COMPACT) {
             return !speedNum.isEmpty() ? speedNum : shortKindWord(cam.kind);
