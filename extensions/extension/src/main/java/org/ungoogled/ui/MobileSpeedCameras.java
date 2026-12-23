@@ -123,10 +123,10 @@ public final class MobileSpeedCameras {
     public static final int ICON_STYLE_MINIMAL = 3;
 
     public static final String[] ICON_STYLE_LABELS = {
-            "Signs & signals (recommended) · \uD83D\uDEA8 \uD83D\uDEA7 \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7 \uD83D\uDC41\uFE0F \uD83D\uDED1",
-            "Vehicles & sirens · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uDEA5 \u26A1 \uD83D\uDE93 \uD83D\uDCF8 \uD83D\uDCF9 \uD83D\uDED1",
-            "Radar & devices · \uD83D\uDCE1 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7 \uD83D\uDCF9 \uD83D\uDED1",
-            "Minimal marks · \u2757 \u26A0\uFE0F \uD83D\uDD3A \uD83D\uDCCF \uD83D\uDEE1\uFE0F \uD83D\uDCF7 \uD83D\uDCE1 \uD83D\uDED1",
+            "Signs & signals (recommended) · \uD83D\uDEA8 \uD83D\uDEA7 \uD83D\uD534 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7 \uD83D\uDC41\uFE0F \uD83D\uDED1",
+            "Sirens & devices · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uD534 \u26A1 \uD83D\uDE93 \uD83D\uDCF8 \uD83D\uDCF9 \uD83D\uDED1",
+            "Radar & vehicles · \uD83D\uDCE1 \uD83D\uDE9A \uD83D\uD534 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7 \uD83D\uDCF9 \uD83D\uDED1",
+            "Minimal marks · \u2757 \u26A0\uFE0F \uD83D\uD534 \uD83D\uDCCF \uD83D\uDEE1\uFE0F \uD83D\uDCF7 \uD83D\uDCE1 \uD83D\uDED1",
     };
 
     /** Per-category icon slots shared with fixed cameras and Flock plate readers. */
@@ -1686,10 +1686,10 @@ public final class MobileSpeedCameras {
     static String presetEmojiForSlot(int style, int slot) {
         switch (style) {
             case ICON_STYLE_ALERT:
-                // Vehicles & sirens: every category a distinct vehicle/device shape
+                // Sirens & devices: every category a distinct vehicle/device shape
                 switch (slot) {
                     case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";        // 🚚 truck
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA5";      // 🚥 horizontal traffic light
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uD534";       // 🔴 red circle (NOT a traffic light)
                     case ICON_SLOT_DISTANCE: return "\u26A1";            // ⚡ bolt (section/distance)
                     case ICON_SLOT_POLICE: return "\uD83D\uDE93";        // 🚓 police car
                     case ICON_SLOT_FIXED: return "\uD83D\uDCF8";         // 📸 camera with flash
@@ -1698,10 +1698,10 @@ public final class MobileSpeedCameras {
                     default: return "\uD83D\uDEA8";                      // 🚨 rotating beacon (mobile)
                 }
             case ICON_STYLE_CLASSIC:
-                // Radar & devices: radar/device-first shapes
+                // Radar & vehicles: radar/device-first shapes
                 switch (slot) {
                     case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";       // 🚚 truck
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6";      // 🚦 vertical traffic light
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uD534";       // 🔴 red circle (NOT a traffic light)
                     case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F";      // ⏱ stopwatch
                     case ICON_SLOT_POLICE: return "\uD83D\uDC6E";        // 👮 officer
                     case ICON_SLOT_FIXED: return "\uD83D\uDCF7";         // 📷 camera
@@ -1710,10 +1710,10 @@ public final class MobileSpeedCameras {
                     default: return "\uD83D\uDCE1";                      // 📡 radar dish (mobile)
                 }
             case ICON_STYLE_MINIMAL:
-                // Minimal marks: monochrome-friendly geometric marks, each a distinct shape
+                // Minimal marks: simple, distinct shapes
                 switch (slot) {
                     case ICON_SLOT_TRAILER: return "\u26A0\uFE0F";       // ⚠ warning triangle
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDD3A";      // 🔺 red triangle
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uD534";       // 🔴 red circle (NOT a traffic light)
                     case ICON_SLOT_DISTANCE: return "\uD83D\uDCCF";      // 📏 straight ruler
                     case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F";  // 🛡 shield
                     case ICON_SLOT_FIXED: return "\uD83D\uDCF7";         // 📷 camera
@@ -1722,10 +1722,11 @@ public final class MobileSpeedCameras {
                     default: return "\u2757";                            // ❗ exclamation (mobile)
                 }
             default: // ICON_STYLE_BOLD (signs & signals)
-                // Shape-distinct per category; ⛔ is deliberately avoided (reads as road disabled)
+                // Shape-distinct per category. ⛔ is deliberately avoided (reads as road disabled),
+                // and no traffic-light sign is used (Maps already draws real traffic lights).
                 switch (slot) {
                     case ICON_SLOT_TRAILER: return "\uD83D\uDEA7";       // 🚧 roadside barrier (trailer)
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6";      // 🚦 traffic light
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uD534";       // 🔴 red circle (NOT a traffic light)
                     case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F";      // ⏱ stopwatch (section control)
                     case ICON_SLOT_POLICE: return "\uD83D\uDC6E";        // 👮 officer
                     case ICON_SLOT_FIXED: return "\uD83D\uDCF7";         // 📷 camera

@@ -506,10 +506,10 @@ public final class SpeedCameras {
         }
         // Fallback when SpeedCameras patch is installed without MobileSpeedCameras
         switch (kind) {
-            case RED_LIGHT: return "\uD83D\uDEA6";  // 🚦 traffic light
-            case STOP: return "\uD83D\uDED1";       // 🛑 stop sign
+            case RED_LIGHT: return "\uD83D\uD534";    // 🔴 red circle (not a traffic light)
+            case STOP: return "\uD83D\uDED1";         // 🛑 stop sign
             case PLATE: return "\uD83D\uDC41\uFE0F"; // 👁 eye (plate reader)
-            default: return "\uD83D\uDCF7";         // 📷 camera
+            default: return "\uD83D\uDCF7";           // 📷 camera
         }
     }
 
