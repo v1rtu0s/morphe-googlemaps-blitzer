@@ -50,7 +50,9 @@ Morphe Manager automatically downloads the latest compiled `.mpp` bundle from Gi
 ### Speed Traps Inside Google Maps — At All Times
 - **Always visible on both the main map and turn-by-turn navigation**: Live mobile speed cameras, multi-day enforcement trailers, fixed cameras, red-light cameras, and section-control zones render directly onto Google Maps' canvas as clean speed-limit roundels—never disappearing during navigation, reroutes, panning, or route overview.
 - **On-route vs. surrounding visual hierarchy**: During navigation, traps along your active route stand out at full size and contrast, while nearby off-route traps stay clearly readable at slightly softer scale and opacity so you keep full situational awareness.
-- **Smart overlap decluttering & sheet occlusion**: Tightly clustered cameras collapse into compact `+N` badges when zoomed out instead of stacking unreadable text, and all map pins clip smoothly behind Google Maps' pull-up Place Sheet, Explore drawer, and search results.
+- **Stable pins at every zoom level**: Every loaded camera keeps its own pin at its exact location while you zoom, pan or reroute — no pin ever pops in or out from under you. Only *loading* of additional regions is capped, so a very wide zoom does not pull in huge areas.
+- **Shape-distinct, high-contrast icons**: Mobile traps, enforcement trailers, red-light cameras, section control, police, fixed cameras, plate readers and stop cameras each get their own unmistakable shape (beacon, barrier, traffic light, stopwatch, officer, camera, eye, stop sign), so no two categories are confused with one another.
+- **Sheet occlusion**: All map pins clip smoothly behind Google Maps' pull-up Place Sheet, Explore drawer, and search results.
 - **Rich Place Sheet details**: Tapping a camera shows the trap category, speed limit, street name, and live confirmation count directly in Maps' Place Sheet instead of raw coordinates.
 
 ### Intelligent Route-Locked & Road-Matched Warnings

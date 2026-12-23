@@ -123,10 +123,10 @@ public final class MobileSpeedCameras {
     public static final int ICON_STYLE_MINIMAL = 3;
 
     public static final String[] ICON_STYLE_LABELS = {
-            "Color signs (recommended) · \uD83D\uDD34 \uD83D\uDFE7 \uD83D\uDED1 \uD83D\uDFE1 \uD83D\uDD35 \u26D4",
-            "Sirens & flashes · \uD83D\uDEA8 \uD83D\uDCA5 \uD83D\uDEA6 \u26A1 \uD83D\uDE94 \u2757",
-            "Cameras & vehicles · \uD83D\uDCF8 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7",
-            "Minimal hazard marks · \u2757 \u26A0\uFE0F \uD83D\uDD3A \uD83D\uDCCF \uD83D\uDEE1\uFE0F \u274C",
+            "Signs & signals (recommended) · \uD83D\uDEA8 \uD83D\uDEA7 \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7 \uD83D\uDC41\uFE0F \uD83D\uDED1",
+            "Vehicles & sirens · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uDEA5 \u26A1 \uD83D\uDE93 \uD83D\uDCF8 \uD83D\uDCF9 \uD83D\uDED1",
+            "Radar & devices · \uD83D\uDCE1 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7 \uD83D\uDCF9 \uD83D\uDED1",
+            "Minimal marks · \u2757 \u26A0\uFE0F \uD83D\uDD3A \uD83D\uDCCF \uD83D\uDEE1\uFE0F \uD83D\uDCF7 \uD83D\uDCE1 \uD83D\uDED1",
     };
 
     /** Per-category icon slots shared with fixed cameras and Flock plate readers. */
@@ -193,6 +193,14 @@ public final class MobileSpeedCameras {
     private static final int MAX_NORMAL_PINS = 400;
     private static final int MAX_NAV_PINS = 36;
     private static final int MAX_CACHED_CAMERAS = 1600;
+
+    /**
+     * New data loading is capped once the map is zoomed out past this level (numerically low zoom =
+     * wide view). Already-loaded pins stay visible at their exact locations; we only stop pulling in
+     * additional regions while the user is looking at a very wide area, to avoid fetching huge boxes.
+     */
+    private static final float LOAD_MIN_ZOOM = 7.5f;
+    private static final float LOAD_MIN_ZOOM_ROUTE_PREVIEW = 4.5f;
     private static final int MAX_COVERED_REGIONS = 36;
     private static final long CACHE_RETENTION_MS = 4L * 60 * 60 * 1000L; // 4h memory retention across regions
     private static final long MIN_WARM_CACHE_MS = 45L * 60 * 1000L;      // 45m warm disk cache across restarts
@@ -1656,11 +1664,11 @@ public final class MobileSpeedCameras {
     static int badgeRingColor(int kind) {
         switch (kind) {
             case KIND_TRAILER: return 0xFFEF6C00;         // vivid deep orange
-            case KIND_MOBILE_REDLIGHT: return 0xFFC2185B; // ruby crimson
+            case KIND_MOBILE_REDLIGHT: return 0xFF9C27B0; // violet (not red: reads apart from mobile)
             case KIND_MOBILE_DISTANCE: return 0xFFE69F00; // high-contrast amber-gold
             case KIND_POLICE: return 0xFF1A73E8;          // Google blue
-            case KIND_FIXED_SPEED: return 0xFFB71C1C;     // deep brick red
-            default: return 0xFFD93025;                   // vivid red
+            case KIND_FIXED_SPEED: return 0xFF00897B;     // teal (distinct from mobile red)
+            default: return 0xFFD93025;                   // vivid red (mobile trap)
         }
     }
 
@@ -1678,48 +1686,52 @@ public final class MobileSpeedCameras {
     static String presetEmojiForSlot(int style, int slot) {
         switch (style) {
             case ICON_STYLE_ALERT:
+                // Vehicles & sirens: every category a distinct vehicle/device shape
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDCA5";
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6";
-                    case ICON_SLOT_DISTANCE: return "\u26A1";
-                    case ICON_SLOT_POLICE: return "\uD83D\uDE94";
-                    case ICON_SLOT_FIXED: return "\u2757";
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDC41\uFE0F";
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";
-                    default: return "\uD83D\uDEA8";
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";        // 🚚 truck
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA5";      // 🚥 horizontal traffic light
+                    case ICON_SLOT_DISTANCE: return "\u26A1";            // ⚡ bolt (section/distance)
+                    case ICON_SLOT_POLICE: return "\uD83D\uDE93";        // 🚓 police car
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF8";         // 📸 camera with flash
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDCF9";         // 📹 video camera
+                    case ICON_SLOT_STOP: return "\uD83D\uDED1";          // 🛑 stop sign
+                    default: return "\uD83D\uDEA8";                      // 🚨 rotating beacon (mobile)
                 }
             case ICON_STYLE_CLASSIC:
+                // Radar & devices: radar/device-first shapes
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6";
-                    case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F";
-                    case ICON_SLOT_POLICE: return "\uD83D\uDC6E";
-                    case ICON_SLOT_FIXED: return "\uD83D\uDCF7";
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDCF9";
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";
-                    default: return "\uD83D\uDCF8";
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";       // 🚚 truck
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6";      // 🚦 vertical traffic light
+                    case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F";      // ⏱ stopwatch
+                    case ICON_SLOT_POLICE: return "\uD83D\uDC6E";        // 👮 officer
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF7";         // 📷 camera
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDCF9";         // 📹 video camera
+                    case ICON_SLOT_STOP: return "\uD83D\uDED1";          // 🛑 stop sign
+                    default: return "\uD83D\uDCE1";                      // 📡 radar dish (mobile)
                 }
             case ICON_STYLE_MINIMAL:
+                // Minimal marks: monochrome-friendly geometric marks, each a distinct shape
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\u26A0\uFE0F";
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDD3A";
-                    case ICON_SLOT_DISTANCE: return "\uD83D\uDCCF";
-                    case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F";
-                    case ICON_SLOT_FIXED: return "\u274C";
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDCE1";
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";
-                    default: return "\u2757";
+                    case ICON_SLOT_TRAILER: return "\u26A0\uFE0F";       // ⚠ warning triangle
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDD3A";      // 🔺 red triangle
+                    case ICON_SLOT_DISTANCE: return "\uD83D\uDCCF";      // 📏 straight ruler
+                    case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F";  // 🛡 shield
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF7";         // 📷 camera
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDCE1";         // 📡 radar dish
+                    case ICON_SLOT_STOP: return "\uD83D\uDED1";          // 🛑 stop sign
+                    default: return "\u2757";                            // ❗ exclamation (mobile)
                 }
-            default: // ICON_STYLE_BOLD (color signs)
+            default: // ICON_STYLE_BOLD (signs & signals)
+                // Shape-distinct per category; ⛔ is deliberately avoided (reads as road disabled)
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDFE7";
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDED1";
-                    case ICON_SLOT_DISTANCE: return "\uD83D\uDFE1";
-                    case ICON_SLOT_POLICE: return "\uD83D\uDD35";
-                    case ICON_SLOT_FIXED: return "\u26D4";
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDFE3";
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";
-                    default: return "\uD83D\uDD34";
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDEA7";       // 🚧 roadside barrier (trailer)
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6";      // 🚦 traffic light
+                    case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F";      // ⏱ stopwatch (section control)
+                    case ICON_SLOT_POLICE: return "\uD83D\uDC6E";        // 👮 officer
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF7";         // 📷 camera
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDC41\uFE0F";   // 👁 eye (plate reader)
+                    case ICON_SLOT_STOP: return "\uD83D\uDED1";          // 🛑 stop sign
+                    default: return "\uD83D\uDEA8";                      // 🚨 rotating beacon (mobile)
                 }
         }
     }
@@ -2463,7 +2475,7 @@ public final class MobileSpeedCameras {
         if (!MAP && !WATCHER && !(NAV && (navigating || routePreview))) return;
         long now = SystemClock.elapsedRealtime();
         MapViewport vp = readMapViewportOnly(decor);
-        float minZoom = routePreview ? 4.5f : 7.5f;
+        float minZoom = routePreview ? LOAD_MIN_ZOOM_ROUTE_PREVIEW : LOAD_MIN_ZOOM;
         if (vp == null || !vp.isLiveCamera || vp.zoom < minZoom) return;
 
         // Re-center native map markers smoothly when panning across already-cached areas (zero network calls)
@@ -7154,12 +7166,16 @@ public final class MobileSpeedCameras {
             return routeMarkers;
         }
 
-        double maxRadiusM = 8_000.0;
+        // Display radius is intentionally generous and never shrinks with zoom-in. Pins are clipped
+        // to the map viewport at draw time, so this only decides how far out we emit already-loaded
+        // traps. Making it zoom-independent keeps every loaded pin visible instead of popping in/out
+        // as the user pinches. New data loading is capped separately (see maybeAutoPrefetchViewport).
+        double maxRadiusM = 12_000.0;
         if (vp != null && vp.zoom > 1.0f && vp.widthPx > 0 && vp.heightPx > 0) {
             double dens = vp.density > 0f ? vp.density : 2.5;
             double mPerPx = 156543.03392 * Math.cos(Math.toRadians(refLat)) / (Math.pow(2.0, vp.zoom) * dens);
             double diagM = Math.hypot(vp.widthPx, vp.heightPx) * mPerPx;
-            maxRadiusM = Math.max(2_600.0, Math.min(45_000.0, diagM * 1.15));
+            maxRadiusM = Math.max(6_000.0, Math.min(80_000.0, diagM * 1.15));
         }
 
         List<MobileCamera> snap = withLiveExternalSources(cached, refLat, refLng);
@@ -7239,17 +7255,20 @@ public final class MobileSpeedCameras {
         double userLat = lastLocation != null ? lastLocation.getLatitude() : refLat;
         double userLng = lastLocation != null ? lastLocation.getLongitude() : refLng;
 
-        // Span scales automatically with current map zoom so zoomed-in and zoomed-out views both populate cleanly.
-        // During Directions route preview, allow a wider cap (up to 120 km radius) so full multi-city routes populate.
-        double maxRadiusM = routePreview ? 12_000.0 : 6_000.0;
+        // Span is kept deliberately generous and never shrinks on zoom-in, so every already-loaded
+        // trap stays visible at its exact location instead of appearing/disappearing while zooming.
+        // Draw-time viewport clipping handles off-screen pins; new data loading is capped separately
+        // (see maybeAutoPrefetchViewport). During Directions route preview a wider cap lets full
+        // multi-city routes populate.
+        double maxRadiusM = routePreview ? 120_000.0 : 60_000.0;
         if (vp != null && vp.zoom > 1.0f && vp.widthPx > 0 && vp.heightPx > 0) {
             double dens = vp.density > 0f ? vp.density : 2.5;
             double mPerPx = 156543.03392 * Math.cos(Math.toRadians(refLat)) / (Math.pow(2.0, vp.zoom) * dens);
             double diagM = Math.hypot(vp.widthPx, vp.heightPx) * mPerPx;
             if (routePreview) {
-                maxRadiusM = Math.max(4_000.0, Math.min(120_000.0, diagM * 0.95));
+                maxRadiusM = Math.max(60_000.0, Math.min(120_000.0, diagM * 1.15));
             } else {
-                maxRadiusM = Math.max(2_200.0, Math.min(45_000.0, diagM * 0.85));
+                maxRadiusM = Math.max(20_000.0, Math.min(60_000.0, diagM * 1.15));
             }
         }
 

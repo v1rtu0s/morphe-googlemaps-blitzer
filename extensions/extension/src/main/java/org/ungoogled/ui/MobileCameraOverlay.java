@@ -3344,15 +3344,14 @@ final class MobileCameraOverlay {
         private final Paint distPillText = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edgeArrowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint outerRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint clusterFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint clusterText = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint.FontMetrics fm = new Paint.FontMetrics();
         private final Path edgeArrowPath = new Path();
         private final Path octPath = new Path();
         private final RectF distPillRect = new RectF();
-        private final RectF clusterRect = new RectF();
 
-        private static final int MAX_SLOTS = 64;
+        // Every loaded trap is drawn at its exact location; this is only a safety valve against
+        // pathological data, never a declutter that would hide pins at some zoom levels.
+        private static final int MAX_SLOTS = 512;
         private final int[] slotIdx = new int[MAX_SLOTS];
         private final float[] slotSx = new float[MAX_SLOTS];
         private final float[] slotSy = new float[MAX_SLOTS];
@@ -3360,7 +3359,6 @@ final class MobileCameraOverlay {
         private final float[] slotBy = new float[MAX_SLOTS];
         private final float[] slotR = new float[MAX_SLOTS];
         private final float[] slotPersp = new float[MAX_SLOTS];
-        private final int[] slotExtra = new int[MAX_SLOTS];
 
         private final Rect mapRect = new Rect();
         private final ScreenProjector projector = new ScreenProjector();
@@ -3410,10 +3408,6 @@ final class MobileCameraOverlay {
 
             outerRimPaint.setStyle(Paint.Style.STROKE);
             outerRimPaint.setStrokeWidth(0.85f * d);
-
-            clusterFill.setStyle(Paint.Style.FILL);
-            clusterText.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            clusterText.setTextAlign(Paint.Align.CENTER);
         }
 
         private boolean isModeActive() {
@@ -3524,9 +3518,9 @@ final class MobileCameraOverlay {
             MobileSpeedCameras.MapViewport vp = MobileSpeedCameras.readMapViewportOnly(decor);
             if (vp == null) vp = MobileSpeedCameras.readMapViewport(decor);
             if (MobileSpeedCameras.isNavigating()) {
-                return MobileSpeedCameras.navVisibleRoadMarkers(vp, 48);
+                return MobileSpeedCameras.navVisibleRoadMarkers(vp, 512);
             }
-            return MobileSpeedCameras.mainMapVisibleRoadMarkers(vp, 64);
+            return MobileSpeedCameras.mainMapVisibleRoadMarkers(vp, 512);
         }
 
         private boolean refreshMarkersIfDue(long now) {
@@ -3976,23 +3970,9 @@ final class MobileCameraOverlay {
                 float bx = sx;
                 float by = sy - roadPinHeadOffsetDp(isPrimary, isNav) * d * persp * scaleMul;
 
-                if (!isPrimary) {
-                    int mergedInto = -1;
-                    for (int k = 0; k < slotCount; k++) {
-                        float dx = bx - slotBx[k];
-                        float dy = by - slotBy[k];
-                        float minSep = (r + slotR[k]) * 0.90f;
-                        if (dx * dx + dy * dy < minSep * minSep) {
-                            mergedInto = k;
-                            break;
-                        }
-                    }
-                    if (mergedInto >= 0) {
-                        slotExtra[mergedInto]++;
-                        continue;
-                    }
-                }
-
+                // Every trap keeps its own pin at its exact location: no overlap merging or +N collapse,
+                // so pins never appear or disappear as the user zooms. Later pins simply draw under
+                // earlier (higher priority) ones.
                 if (slotCount < MAX_SLOTS) {
                     slotIdx[slotCount] = i;
                     slotSx[slotCount] = sx;
@@ -4001,7 +3981,6 @@ final class MobileCameraOverlay {
                     slotBy[slotCount] = by;
                     slotR[slotCount] = r;
                     slotPersp[slotCount] = persp;
-                    slotExtra[slotCount] = 0;
                     slotCount++;
                 }
             }
@@ -4139,28 +4118,6 @@ final class MobileCameraOverlay {
                 badgeText.getFontMetrics(fm);
                 float ty = by - (fm.ascent + fm.descent) * 0.5f;
                 canvas.drawText(glyph, bx, ty, badgeText);
-
-                // Compact +N cluster pill when multiple nearby pins collapse cleanly at zoomed-out scales
-                int extra = slotExtra[s];
-                if (extra > 0) {
-                    String extraLbl = extra > 9 ? "+9" : ("+" + extra);
-                    float cTextSize = 7.4f * d * persp;
-                    clusterText.setTextSize(cTextSize);
-                    float ctw = clusterText.measureText(extraLbl);
-                    float ch = 11.5f * d * persp;
-                    float cw = Math.max(ch, ctw + 5.2f * d * persp);
-                    float ccx = bx + r * 0.80f;
-                    float ccy = by - r * 0.78f;
-                    clusterRect.set(ccx - cw * 0.5f, ccy - ch * 0.5f, ccx + cw * 0.5f, ccy + ch * 0.5f);
-                    float ccr = ch * 0.5f;
-                    clusterFill.setColor(mono ? 0xFFFFFFFF : (dark ? 0xFFF1F3F4 : 0xFF202124));
-                    clusterFill.setAlpha(pinAlpha);
-                    canvas.drawRoundRect(clusterRect, ccr, ccr, clusterFill);
-                    clusterText.setColor(mono ? 0xFF000000 : (dark ? 0xFF202124 : 0xFFFFFFFF));
-                    clusterText.setAlpha(pinAlpha);
-                    clusterText.getFontMetrics(fm);
-                    canvas.drawText(extraLbl, ccx, ccy - (fm.ascent + fm.descent) * 0.5f, clusterText);
-                }
 
                 if (isPrimary) {
                     double liveD = isNav ? MobileSpeedCameras.getSmoothedNavAlertDistM()
