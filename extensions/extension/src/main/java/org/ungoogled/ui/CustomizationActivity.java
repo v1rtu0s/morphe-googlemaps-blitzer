@@ -440,12 +440,19 @@ public final class CustomizationActivity extends Activity {
             LinearLayout iconStyleRow = rowBase("Marker icon style",
                     MobileSpeedCameras.ICON_STYLE_LABELS[MobileSpeedCameras.iconStyle(this)]);
             TextView iconStyleSub = (TextView) ((LinearLayout) iconStyleRow.getChildAt(0)).getChildAt(1);
+            LinearLayout customIconsRow = rowBase("Customize pin icons",
+                    MobileSpeedCameras.effectiveIconSummary(this));
+            TextView customIconsSub = (TextView) ((LinearLayout) customIconsRow.getChildAt(0)).getChildAt(1);
             iconStyleRow.setOnClickListener(v -> choose("Marker icon style", MobileSpeedCameras.ICON_STYLE_LABELS,
                     MobileSpeedCameras.iconStyle(this), which -> {
                         MobileSpeedCameras.setIconStyle(this, which);
                         iconStyleSub.setText(MobileSpeedCameras.ICON_STYLE_LABELS[which]);
+                        customIconsSub.setText(MobileSpeedCameras.effectiveIconSummary(this));
                     }));
             body.addView(iconStyleRow);
+            customIconsRow.setOnClickListener(v -> showCustomPinIconCategories(() ->
+                    customIconsSub.setText(MobileSpeedCameras.effectiveIconSummary(this))));
+            body.addView(customIconsRow);
 
             Switch mobileMapBtn = new Switch(this);
             mobileMapBtn.setChecked(MobileSpeedCameras.mapButton(this));
@@ -906,6 +913,100 @@ public final class CustomizationActivity extends Activity {
     private interface Choice { void chosen(int which); }
 
     /** A single-choice dialog in Maps' theme, as the Location source row uses. */
+    private void showCustomPinIconCategories(Runnable onChanged) {
+        int style = MobileSpeedCameras.iconStyle(this);
+        boolean hasCustom = MobileSpeedCameras.hasCustomIcons(this);
+        int n = MobileSpeedCameras.ICON_SLOT_LABELS.length;
+        String[] items = new String[hasCustom ? n + 1 : n];
+        for (int i = 0; i < n; i++) {
+            String ov = MobileSpeedCameras.customIcon(this, i);
+            String glyph = ov.isEmpty() ? MobileSpeedCameras.presetEmojiForSlot(style, i) : ov;
+            items[i] = glyph + "   " + MobileSpeedCameras.ICON_SLOT_LABELS[i] + (ov.isEmpty() ? "" : " (custom)");
+        }
+        if (hasCustom) {
+            items[n] = "Reset all icons to preset";
+        }
+        int theme = dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        new AlertDialog.Builder(this, theme)
+                .setTitle("Customize pin icons")
+                .setItems(items, (d, which) -> {
+                    if (hasCustom && which == n) {
+                        MobileSpeedCameras.clearCustomIcons(this);
+                        onChanged.run();
+                    } else {
+                        showCustomPinIconPicker(which, onChanged);
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showCustomPinIconPicker(int slot, Runnable onChanged) {
+        float dp = getResources().getDisplayMetrics().density;
+        int pad = Math.round(18 * dp);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, Math.round(12 * dp), pad, 0);
+
+        TextView hint = new TextView(this);
+        hint.setText("Type or paste any symbol or emoji from your keyboard, or tap a suggestion:");
+        hint.setTextSize(13f);
+        hint.setPadding(0, 0, 0, Math.round(10 * dp));
+        box.addView(hint);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setSingleLine(true);
+        field.setTextSize(24f);
+        field.setGravity(android.view.Gravity.CENTER);
+        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(16)});
+        String preset = MobileSpeedCameras.presetEmojiForSlot(MobileSpeedCameras.iconStyle(this), slot);
+        String current = MobileSpeedCameras.customIcon(this, slot);
+        field.setText(current.isEmpty() ? preset : current);
+        row.addView(field, new LinearLayout.LayoutParams(Math.round(64 * dp), -2));
+
+        String[] suggestions = {
+                "\u25CF", "\u25B2", "\u25C6", "\u25A0", "\u2605", "\u26A0\uFE0F", "\u2757", "\u26A1",
+                "\uD83D\uDD34", "\uD83D\uDFE0", "\uD83D\uDFE1", "\uD83D\uDFE2", "\uD83D\uDD35", "\uD83D\uDFE3",
+                "\u26AB", "\u26AA", "\uD83D\uDD36", "\uD83D\uDD37", "\uD83D\uDD3A", "\uD83D\uDFE7",
+                "\uD83D\uDEA6", "\uD83D\uDEA5", "\uD83D\uDEA8", "\uD83D\uDCF7", "\uD83D\uDCF8", "\uD83C\uDFA5",
+                "\uD83C\uDFAF", "\uD83D\uDC41\uFE0F", "\uD83D\uDCE1", "\u23F1\uFE0F", "\u2194\uFE0F",
+                "\uD83D\uDE90", "\uD83D\uDE9A", "\uD83D\uDE93", "\uD83D\uDC6E", "\uD83D\uDEE1\uFE0F", "\uD83D\uDED1",
+        };
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout picks = new LinearLayout(this);
+        for (String sym : suggestions) {
+            TextView t = new TextView(this);
+            t.setText(sym);
+            t.setTextSize(22f);
+            t.setGravity(android.view.Gravity.CENTER);
+            t.setPadding(Math.round(7 * dp), Math.round(6 * dp), Math.round(7 * dp), Math.round(6 * dp));
+            t.setOnClickListener(v -> field.setText(sym));
+            picks.addView(t);
+        }
+        scroll.addView(picks);
+        row.addView(scroll, new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(row);
+
+        int theme = dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        new AlertDialog.Builder(this, theme)
+                .setTitle(MobileSpeedCameras.ICON_SLOT_LABELS[slot])
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String g = SavedPlaces.firstGrapheme(field.getText().toString().trim());
+                    MobileSpeedCameras.setCustomIcon(this, slot, g.equals(preset) ? "" : g);
+                    onChanged.run();
+                })
+                .setNeutralButton("Use preset", (d, w) -> {
+                    MobileSpeedCameras.setCustomIcon(this, slot, "");
+                    onChanged.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void choose(String title, String[] labels, int checked, Choice then) {
         new AlertDialog.Builder(this, dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
                 .setTitle(title)

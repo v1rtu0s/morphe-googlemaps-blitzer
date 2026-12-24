@@ -368,7 +368,7 @@ public final class SavedPlaces {
     }
 
     /** The first character as people see it (an emoji with its modifiers and joiners), or "". */
-    private static String firstGrapheme(String s) {
+    static String firstGrapheme(String s) {
         if (s.isEmpty()) return "";
         android.icu.text.BreakIterator b = android.icu.text.BreakIterator.getCharacterInstance();
         b.setText(s);

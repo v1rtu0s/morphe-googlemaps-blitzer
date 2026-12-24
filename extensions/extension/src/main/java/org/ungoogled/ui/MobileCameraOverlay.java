@@ -555,23 +555,32 @@ final class MobileCameraOverlay {
         }
 
         boolean inRoutePreview = Steer.sessionOpen() || SavedOnMap.isRouteDrawn();
-        // Refresh live pull-up bottom sheet & top Directions header candidates once per tick so FAB, pins,
-        // and spotlight clip smoothly behind any Explore / Search / Saved / Place / Directions sheet at full FPS.
-        refreshSheetCoverCandidates(decor);
+        long nowTick = SystemClock.elapsedRealtime();
+        int decorW = decor.getWidth(), decorH = decor.getHeight();
+        // Refresh full ViewGroup sheet-cover candidate scan periodically or on resize/decor change;
+        // computeLiveSheetTopScreenY performs a zero-allocation pass over cached references each tick.
+        if (lastSheetCoverScanMs == 0L
+                || decorW != lastSheetCoverDecorW
+                || decorH != lastSheetCoverDecorH
+                || (navRoadMarkersView != null && sheetWatchDecor.get() != decor)
+                || (nowTick - lastSheetCoverScanMs) >= 1_500L) {
+            lastSheetCoverDecorW = decorW;
+            lastSheetCoverDecorH = decorH;
+            refreshSheetCoverCandidates(decor);
+        }
         int sheetTopScreenY = computeLiveSheetTopScreenY(decor);
         liveSheetTopScreenY = sheetTopScreenY;
-        int topChromeBotScreenY = computeLiveTopChromeBottomScreenY(decor);
+        int topChromeBotScreenY = inRoutePreview ? computeLiveTopChromeBottomScreenY(decor) : -1;
         liveTopChromeBottomScreenY = topChromeBotScreenY;
         int sheetTopY = sheetTopScreenY >= 0 ? Math.max(0, sheetTopScreenY - SHEET_WIN_LOC[1]) : -1;
         int topChromeBotY = topChromeBotScreenY >= 0 ? Math.max(0, topChromeBotScreenY - SHEET_WIN_LOC[1]) : -1;
 
         float dMain = a.getResources().getDisplayMetrics().density;
-        boolean sheetRaised = sheetTopY >= 0 && sheetTopY < decor.getHeight() - Math.round(120f * dMain);
+        boolean sheetRaised = sheetTopY >= 0 && sheetTopY < decorH - Math.round(120f * dMain);
 
         if (SavedOnMap.hasDisabledLiveGenerator()) {
-            long nowGen = SystemClock.elapsedRealtime();
-            if ((nowGen - lastDisabledGenRefreshElapsed) >= 1_500L) {
-                lastDisabledGenRefreshElapsed = nowGen;
+            if ((nowTick - lastDisabledGenRefreshElapsed) >= 1_500L) {
+                lastDisabledGenRefreshElapsed = nowTick;
                 SavedOnMap.refresh();
             }
         }
@@ -602,7 +611,10 @@ final class MobileCameraOverlay {
         }
 
         if (!inRoutePreview && sheetRaised) {
-            patchPlaceSheetCoordinateViews(decor);
+            patchPlaceSheetCoordinateViews(decor, sheetTopY, nowTick);
+        } else {
+            lastPlaceSheetPatchTopY = -1;
+            lastPlaceSheetPatchElapsed = 0L;
         }
 
         boolean dark = isMainMapDark(a);
@@ -651,7 +663,7 @@ final class MobileCameraOverlay {
                 || MobileSpeedCameras.MAP
                 || (inRoutePreview && MobileSpeedCameras.NAV)
                 || wakeCam != null
-                || !MobileSpeedCameras.activeMapCameras().isEmpty();
+                || MobileSpeedCameras.hasAnyActiveMapCameras();
         if (wantMainMarkers && !fullSheetCovered) {
             MobileSpeedCameras.maybeAutoPrefetchViewport(decor);
         }
@@ -1441,7 +1453,7 @@ final class MobileCameraOverlay {
         return best;
     }
 
-    private static boolean isOurOverlayView(View v) {
+    static boolean isOurOverlayView(View v) {
         return v == null || v == fabView || v == spotlightView || v == navRoadMarkersView
                 || v == navRailView || v == debugSimRoadView || v == redFlashView || v == navAlertView
                 || v == minModeBannerView || v == debugHudView || v == debugNavBarView || v == Shapes.navTiles;
@@ -1478,6 +1490,11 @@ final class MobileCameraOverlay {
     private static WeakReference<ViewGroup> sheetWatchDecor = new WeakReference<>(null);
     private static SheetCoverPreDrawListener sheetPreDrawListener;
     private static long lastSheetCoverScanMs = 0L;
+    private static int lastSheetCoverDecorW = -1;
+    private static int lastSheetCoverDecorH = -1;
+    private static long lastPlaceSheetPatchElapsed = 0L;
+    private static int lastPlaceSheetPatchTopY = -1;
+    private static final ArrayList<TextView> PLACE_SHEET_TEXT_VIEWS = new ArrayList<>(32);
     private static int liveSheetTopScreenY = -1;
     private static int liveTopChromeBottomScreenY = -1;
     private static int sheetTopInsetPx = 0;
@@ -1578,9 +1595,9 @@ final class MobileCameraOverlay {
         int w = decor.getWidth(), h = decor.getHeight();
         if (w <= 0 || h <= 0) return;
 
-        View mapSurface = findPrimaryMapSurface(decor, Math.round(w * 0.45f), Math.round(h * 0.30f));
+        View mapSurface = CameraScreenProjector.findPrimaryMapSurface(decor, Math.round(w * 0.45f), Math.round(h * 0.30f));
         if (mapSurface == null) {
-            mapSurface = findPrimaryMapSurfaceAny(decor);
+            mapSurface = CameraScreenProjector.findPrimaryMapSurfaceAny(decor);
         }
         ArrayList<View> mapAncestors = null;
         if (mapSurface != null) {
@@ -2145,12 +2162,19 @@ final class MobileCameraOverlay {
         }
     }
 
-    private static void patchPlaceSheetCoordinateViews(ViewGroup decor) {
+    private static void patchPlaceSheetCoordinateViews(ViewGroup decor, int sheetTopY, long nowElapsed) {
         if (decor == null || !MobileSpeedCameras.ON) return;
+        if (lastPlaceSheetPatchElapsed != 0L
+                && Math.abs(sheetTopY - lastPlaceSheetPatchTopY) <= 12
+                && (nowElapsed - lastPlaceSheetPatchElapsed) < 1_400L) {
+            return;
+        }
+        lastPlaceSheetPatchElapsed = nowElapsed;
+        lastPlaceSheetPatchTopY = sheetTopY;
+        PLACE_SHEET_TEXT_VIEWS.clear();
         try {
-            List<TextView> textViews = new ArrayList<>(24);
-            collectVisibleTextViews(decor, textViews);
-            if (textViews.isEmpty()) return;
+            collectVisibleTextViews(decor, PLACE_SHEET_TEXT_VIEWS);
+            if (PLACE_SHEET_TEXT_VIEWS.isEmpty()) return;
 
             MobileSpeedCameras.MobileCamera activeCam = MobileSpeedCameras.activePlaceSheetCamera();
             String activeTitle = activeCam != null ? MobileSpeedCameras.label(activeCam) : null;
@@ -2158,9 +2182,9 @@ final class MobileCameraOverlay {
             boolean subtitleShown = false;
 
             if (activeTitle != null) {
-                for (int i = 0; i < textViews.size(); i++) {
+                for (int i = 0; i < PLACE_SHEET_TEXT_VIEWS.size(); i++) {
                     try {
-                        CharSequence cs = textViews.get(i).getText();
+                        CharSequence cs = PLACE_SHEET_TEXT_VIEWS.get(i).getText();
                         if (cs != null && activeTitle.equals(cs.toString())) {
                             titleShown = true;
                             break;
@@ -2170,8 +2194,8 @@ final class MobileCameraOverlay {
             }
 
             long nowWall = System.currentTimeMillis();
-            for (int i = 0; i < textViews.size(); i++) {
-                TextView tv = textViews.get(i);
+            for (int i = 0; i < PLACE_SHEET_TEXT_VIEWS.size(); i++) {
+                TextView tv = PLACE_SHEET_TEXT_VIEWS.get(i);
                 try {
                     CharSequence cs = tv.getText();
                     if (cs == null || cs.length() == 0) continue;
@@ -2196,7 +2220,10 @@ final class MobileCameraOverlay {
                     }
                 } catch (Throwable ignored) {}
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        } finally {
+            PLACE_SHEET_TEXT_VIEWS.clear();
+        }
     }
 
     private static void collectVisibleTextViews(View v, List<TextView> out) {
@@ -2221,299 +2248,7 @@ final class MobileCameraOverlay {
         }
     }
 
-    /**
-     * Projects geo coordinate (lat, lng) onto screen pixel (sx, sy) with optional 3D tilt perspective.
-     * out[0]=sx, out[1]=sy, out[2]=perspectiveScale, out[3]=visibleFlag (1f if in front of camera, 0f behind).
-     */
-    private static void projectViewportPoint(double lat, double lng,
-                                             double camLat, double camLng,
-                                             float zoom, float bearingDeg, float tiltDeg,
-                                             float density, float pivotX, float pivotY, float focalPx,
-                                             float[] out) {
-        projectViewportPoint(lat, lng, camLat, camLng, zoom, bearingDeg, tiltDeg,
-                density, 1.0f, pivotX, pivotY, focalPx, out);
-    }
-
-    private static void projectViewportPoint(double lat, double lng,
-                                             double camLat, double camLng,
-                                             float zoom, float bearingDeg, float tiltDeg,
-                                             float density, float scaleMul, float pivotX, float pivotY, float focalPx,
-                                             float[] out) {
-        double worldPx = 256.0 * density * scaleMul * Math.pow(2.0, zoom);
-        double u0 = (camLng + 180.0) / 360.0;
-        double v0 = mercY(camLat);
-        double du = (lng + 180.0) / 360.0 - u0;
-        if (du > 0.5) du -= 1.0;
-        else if (du < -0.5) du += 1.0;
-        double dv = mercY(lat) - v0;
-        double dx0 = du * worldPx;
-        double dy0 = dv * worldPx;
-
-        double theta = -Math.toRadians(bearingDeg);
-        double cosT = Math.cos(theta), sinT = Math.sin(theta);
-        double gx = dx0 * cosT - dy0 * sinT;
-        double gy = dx0 * sinT + dy0 * cosT;
-
-        if (tiltDeg < 1.2f) {
-            out[0] = pivotX + (float) gx;
-            out[1] = pivotY + (float) gy;
-            out[2] = 1f;
-            out[3] = 1f;
-            return;
-        }
-
-        double alpha = Math.toRadians(Math.min(72.0f, tiltDeg));
-        double sinA = Math.sin(alpha);
-        double cosA = Math.cos(alpha);
-        double ty = -gy; // positive = ahead along heading
-        double zCam = focalPx + ty * sinA;
-        if (zCam <= focalPx * 0.14) {
-            out[0] = pivotX + (float) gx;
-            out[1] = pivotY + (float) (gy + focalPx * 0.5);
-            out[2] = 0f;
-            out[3] = 0f;
-            return;
-        }
-        float scale = (float) (focalPx / zCam);
-        out[0] = pivotX + (float) (gx * scale);
-        out[1] = pivotY - (float) (ty * cosA * scale);
-        out[2] = scale;
-        out[3] = 1f;
-    }
-
-    private static double mercY(double latDeg) {
-        double clamped = Math.max(-85.0511, Math.min(85.0511, latDeg));
-        return 0.5 - Math.log(Math.tan(Math.PI / 4.0 + Math.toRadians(clamped) * 0.5)) / (2.0 * Math.PI);
-    }
-
-    private static float roadPinBaseRadiusDp(boolean isPrimary, boolean isNav) {
-        float base = isPrimary ? 13.5f : (isNav ? 10.8f : 9.8f);
-        return base * MobileSpeedCameras.overlayMarkerScale();
-    }
-
-    private static float roadPinStemLenDp(boolean isPrimary, boolean isNav) {
-        if (isNav) {
-            return isPrimary ? 9.5f : 6.0f;
-        }
-        // Main-map & Watcher mode: compact pin height so our speed-limit roundel,
-        // Google Maps' native Saved emoji pin (~10dp head center), and MapSpotlightView's
-        // scan/wake red rings sit concentrically dead-center right above (sx, sy).
-        return isPrimary ? 3.2f : 1.8f;
-    }
-
-    private static float roadPinHeadOffsetDp(boolean isPrimary, boolean isNav) {
-        float baseR = roadPinBaseRadiusDp(isPrimary, isNav);
-        float stemLen = roadPinStemLenDp(isPrimary, isNav);
-        return stemLen + baseR * 0.85f;
-    }
-
-    private static final int[] SURFACE_LOC_A = new int[2];
-    private static final int[] SURFACE_LOC_B = new int[2];
-    private static WeakReference<View> cachedMapSurfaceRef = new WeakReference<>(null);
-
-    /** Zero-allocation 5-tier geo-to-screen projector shared by MapSpotlightView & NavRoadMarkersView. */
-    private static final class ScreenProjector {
-        private final double[] affineParams = new double[9];
-        private final double[] homParams = new double[11];
-        private final float[] nativeXY = new float[2];
-
-        private Object nativeCam;
-        private boolean useHom, useAffine, useCtr, useVpFallback, hasTilt;
-        private double ctrLat, ctrLng;
-        private double worldPx, u0, v0, cosT, sinT, sinA, cosA;
-        private float density, scaleMul, pivX, pivY, vpFallbackPivY, activePivY, focalPx, minPersp, maxPersp;
-
-        void prepare(MobileSpeedCameras.MapViewport vp, Rect mapRect, float fallbackDensity,
-                     boolean navFallbackPivot, float minPersp, float maxPersp) {
-            this.minPersp = minPersp;
-            this.maxPersp = maxPersp;
-            this.nativeCam = MobileSpeedCameras.resolveNativeProjector(vp, mapRect);
-            this.useHom = false;
-            this.useAffine = false;
-            this.useCtr = false;
-            this.ctrLat = 0.0;
-            this.ctrLng = 0.0;
-            if (nativeCam == null) {
-                if (vp.tilt >= 1.5f) {
-                    useHom = MobileSpeedCameras.queryVerifiedTiltedHomography(mapRect, vp, homParams);
-                } else {
-                    useAffine = MobileSpeedCameras.queryVerifiedAffineGeoTransform(mapRect, vp, affineParams);
-                    if (!useAffine) {
-                        useHom = MobileSpeedCameras.queryVerifiedTiltedHomography(mapRect, vp, homParams);
-                    }
-                }
-                if (!useHom && !useAffine) {
-                    double[] ctrGeo = MobileSpeedCameras.queryCenterPointGeo(mapRect, 16f, vp);
-                    if (ctrGeo != null) {
-                        ctrLat = ctrGeo[0];
-                        ctrLng = ctrGeo[1];
-                        useCtr = true;
-                    }
-                }
-            }
-            this.useVpFallback = (nativeCam == null && !useHom && !useAffine && !useCtr);
-            this.density = vp.density > 0f ? vp.density : fallbackDensity;
-            float sm = MobileSpeedCameras.lastMeasuredScaleRatio();
-            this.scaleMul = (sm < 0.42f || sm > 2.35f) ? 1.0f : sm;
-            this.pivX = mapRect.exactCenterX();
-            this.pivY = mapRect.exactCenterY();
-            this.vpFallbackPivY = navFallbackPivot
-                    ? (mapRect.top + mapRect.height() * MobileSpeedCameras.navPivotYFrac())
-                    : pivY;
-            this.focalPx = mapRect.height() * 1.48f;
-
-            // Precompute Mercator scale, camera origin, and bearing/tilt trig once per frame
-            // instead of per marker inside the hot projection loop.
-            if (useCtr || useVpFallback) {
-                double camLat = useCtr ? ctrLat : vp.lat;
-                double camLng = useCtr ? ctrLng : vp.lng;
-                this.activePivY = useCtr ? pivY : vpFallbackPivY;
-                this.worldPx = 256.0 * density * scaleMul * Math.pow(2.0, vp.zoom);
-                this.u0 = (camLng + 180.0) / 360.0;
-                this.v0 = mercY(camLat);
-                double theta = -Math.toRadians(vp.bearing);
-                this.cosT = Math.cos(theta);
-                this.sinT = Math.sin(theta);
-                this.hasTilt = vp.tilt >= 1.2f;
-                if (this.hasTilt) {
-                    double alpha = Math.toRadians(Math.min(72.0f, vp.tilt));
-                    this.sinA = Math.sin(alpha);
-                    this.cosA = Math.cos(alpha);
-                } else {
-                    this.sinA = 0.0;
-                    this.cosA = 1.0;
-                }
-            }
-
-            String tier = nativeCam != null ? "nativeGts"
-                    : (useHom ? "homography"
-                    : (useAffine ? "affine"
-                    : (useCtr ? "centerPt" : "vpFallback")));
-            float diagX = useAffine ? (float) affineParams[0] : pivX;
-            float diagY = useAffine ? (float) affineParams[1] : (useVpFallback ? vpFallbackPivY : pivY);
-            MobileSpeedCameras.recordProjectionDiag(tier, vp.source, diagX, diagY);
-        }
-
-        /** Writes {sx, sy, persp} into outXYP (length >= 3) and returns true when projected in front of camera. */
-        boolean project(double lat, double lng, float[] outXYP) {
-            outXYP[2] = 1.0f;
-            if (nativeCam != null && MobileSpeedCameras.projectNativeGeoToScreen(nativeCam, lat, lng, nativeXY)) {
-                outXYP[0] = nativeXY[0];
-                outXYP[1] = nativeXY[1];
-                return true;
-            }
-            if (useHom && MobileSpeedCameras.projectHomography(homParams, lat, lng, nativeXY)) {
-                outXYP[0] = nativeXY[0];
-                outXYP[1] = nativeXY[1];
-                return true;
-            }
-            if (useAffine) {
-                double du = (lng + 180.0) / 360.0 - affineParams[2];
-                if (du > 0.5) du -= 1.0; else if (du < -0.5) du += 1.0;
-                double dv = mercY(lat) - affineParams[3];
-                outXYP[0] = (float) (affineParams[0] + affineParams[4] * du + affineParams[5] * dv);
-                outXYP[1] = (float) (affineParams[1] + affineParams[6] * du + affineParams[7] * dv);
-                return true;
-            }
-            if (!useCtr && !useVpFallback) {
-                return false;
-            }
-            double du = (lng + 180.0) / 360.0 - u0;
-            if (du > 0.5) du -= 1.0;
-            else if (du < -0.5) du += 1.0;
-            double dx0 = du * worldPx;
-            double dy0 = (mercY(lat) - v0) * worldPx;
-            double gx = dx0 * cosT - dy0 * sinT;
-            double gy = dx0 * sinT + dy0 * cosT;
-            if (!hasTilt) {
-                outXYP[0] = pivX + (float) gx;
-                outXYP[1] = activePivY + (float) gy;
-                outXYP[2] = 1.0f;
-                return true;
-            }
-            double ty = -gy;
-            double zCam = focalPx + ty * sinA;
-            if (zCam <= focalPx * 0.14) {
-                return false;
-            }
-            float scale = (float) (focalPx / zCam);
-            outXYP[0] = pivX + (float) (gx * scale);
-            outXYP[1] = activePivY - (float) (ty * cosA * scale);
-            outXYP[2] = Math.max(minPersp, Math.min(maxPersp, scale));
-            return true;
-        }
-    }
-
-    private static void resolveMapSurfaceRect(ViewGroup decor, View targetView, Rect out) {
-        int tw = targetView.getWidth();
-        int th = targetView.getHeight();
-        out.set(0, 0, tw, th);
-        if (decor == null || tw <= 0 || th <= 0) return;
-        int minW = Math.round(tw * 0.55f);
-        int minH = Math.round(th * 0.40f);
-        View best = cachedMapSurfaceRef.get();
-        if (best == null || !best.isAttachedToWindow() || best.getVisibility() != View.VISIBLE
-                || best.getWidth() < minW || best.getHeight() < minH || best.getRootView() != decor) {
-            best = findPrimaryMapSurface(decor, minW, minH);
-            cachedMapSurfaceRef = new WeakReference<>(best);
-        }
-        if (best != null && best.getWidth() > 0 && best.getHeight() > 0) {
-            best.getLocationOnScreen(SURFACE_LOC_A);
-            targetView.getLocationOnScreen(SURFACE_LOC_B);
-            int l = SURFACE_LOC_A[0] - SURFACE_LOC_B[0];
-            int t = SURFACE_LOC_A[1] - SURFACE_LOC_B[1];
-            out.set(l, t, l + best.getWidth(), t + best.getHeight());
-        }
-    }
-
-    private static View findPrimaryMapSurface(View v, int minW, int minH) {
-        if (isOurOverlayView(v) || v.getVisibility() != View.VISIBLE) return null;
-        if ((v instanceof SurfaceView || v instanceof TextureView)
-                && v.getWidth() >= minW && v.getHeight() >= minH) {
-            return v;
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            View best = null;
-            long bestArea = 0L;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View cand = findPrimaryMapSurface(g.getChildAt(i), minW, minH);
-                if (cand != null) {
-                    long area = (long) cand.getWidth() * cand.getHeight();
-                    if (area > bestArea) {
-                        bestArea = area;
-                        best = cand;
-                    }
-                }
-            }
-            return best;
-        }
-        return null;
-    }
-
-    private static View findPrimaryMapSurfaceAny(View v) {
-        if (v == null || isOurOverlayView(v)) return null;
-        if (v instanceof SurfaceView || v instanceof TextureView) {
-            return v;
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            View best = null;
-            long bestArea = -1L;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View cand = findPrimaryMapSurfaceAny(g.getChildAt(i));
-                if (cand != null) {
-                    long area = (long) cand.getWidth() * cand.getHeight();
-                    if (area > bestArea) {
-                        bestArea = area;
-                        best = cand;
-                    }
-                }
-            }
-            return best;
-        }
-        return null;
-    }
+    // (Geo-to-screen projector and map surface lookup moved to CameraScreenProjector.java)
 
     // ---- named runnables ---------------------------------------------------------------
 
@@ -3051,7 +2786,7 @@ final class MobileCameraOverlay {
         private final Matrix shaderMatrix = new Matrix();
 
         private final Rect mapRect = new Rect();
-        private final ScreenProjector projector = new ScreenProjector();
+        private final CameraScreenProjector.ScreenProjector projector = new CameraScreenProjector.ScreenProjector();
         private final float[] screenXYP = new float[3];
 
         private boolean running;
@@ -3131,7 +2866,7 @@ final class MobileCameraOverlay {
             if (vp == null) {
                 vp = MobileSpeedCameras.readMapViewport(decor);
             }
-            resolveMapSurfaceRect(decor, this, mapRect);
+            CameraScreenProjector.resolveMapSurfaceRect(decor, this, mapRect);
 
             long now = SystemClock.elapsedRealtime();
             boolean watcherActive = MobileSpeedCameras.hasFreshWatcherWake()
@@ -3245,9 +2980,9 @@ final class MobileCameraOverlay {
                 }
 
                 boolean isWakeTarget = wakeCam != null && wakeCam.id.equals(cam.id);
-                float baseR = roadPinBaseRadiusDp(isWakeTarget, false);
+                float baseR = CameraScreenProjector.roadPinBaseRadiusDp(isWakeTarget, false);
                 float ix = sx;
-                float iy = sy - roadPinHeadOffsetDp(isWakeTarget, false) * d * persp;
+                float iy = sy - CameraScreenProjector.roadPinHeadOffsetDp(isWakeTarget, false) * d * persp;
 
                 float breathPhase;
                 float ringPhase;
@@ -3344,15 +3079,13 @@ final class MobileCameraOverlay {
         private final Paint distPillText = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edgeArrowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint outerRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint clusterFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint clusterText = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint vecFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint vecStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint.FontMetrics fm = new Paint.FontMetrics();
         private final Path edgeArrowPath = new Path();
-        private final Path octPath = new Path();
         private final RectF distPillRect = new RectF();
-        private final RectF clusterRect = new RectF();
 
-        private static final int MAX_SLOTS = 64;
+        private static final int MAX_SLOTS = 512;
         private final int[] slotIdx = new int[MAX_SLOTS];
         private final float[] slotSx = new float[MAX_SLOTS];
         private final float[] slotSy = new float[MAX_SLOTS];
@@ -3360,10 +3093,9 @@ final class MobileCameraOverlay {
         private final float[] slotBy = new float[MAX_SLOTS];
         private final float[] slotR = new float[MAX_SLOTS];
         private final float[] slotPersp = new float[MAX_SLOTS];
-        private final int[] slotExtra = new int[MAX_SLOTS];
 
         private final Rect mapRect = new Rect();
-        private final ScreenProjector projector = new ScreenProjector();
+        private final CameraScreenProjector.ScreenProjector projector = new CameraScreenProjector.ScreenProjector();
         private final float[] screenXYP = new float[3];
 
         private List<MobileSpeedCameras.NavRoadMarker> cachedMarkers = Collections.emptyList();
@@ -3410,10 +3142,10 @@ final class MobileCameraOverlay {
 
             outerRimPaint.setStyle(Paint.Style.STROKE);
             outerRimPaint.setStrokeWidth(0.85f * d);
-
-            clusterFill.setStyle(Paint.Style.FILL);
-            clusterText.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            clusterText.setTextAlign(Paint.Align.CENTER);
+            vecFill.setStyle(Paint.Style.FILL);
+            vecStroke.setStyle(Paint.Style.STROKE);
+            vecStroke.setStrokeCap(Paint.Cap.ROUND);
+            vecStroke.setStrokeJoin(Paint.Join.ROUND);
         }
 
         private boolean isModeActive() {
@@ -3524,9 +3256,9 @@ final class MobileCameraOverlay {
             MobileSpeedCameras.MapViewport vp = MobileSpeedCameras.readMapViewportOnly(decor);
             if (vp == null) vp = MobileSpeedCameras.readMapViewport(decor);
             if (MobileSpeedCameras.isNavigating()) {
-                return MobileSpeedCameras.navVisibleRoadMarkers(vp, 48);
+                return MobileSpeedCameras.navVisibleRoadMarkers(vp, 96);
             }
-            return MobileSpeedCameras.mainMapVisibleRoadMarkers(vp, 64);
+            return MobileSpeedCameras.mainMapVisibleRoadMarkers(vp, MAX_SLOTS);
         }
 
         private boolean refreshMarkersIfDue(long now) {
@@ -3817,12 +3549,8 @@ final class MobileCameraOverlay {
             badgeRing.setColor(ringColor);
             canvas.drawCircle(ex, ey, r - 1.4f * d, badgeRing);
 
-            String glyph = cam.badgeGlyph;
-            float ts = (glyph.length() >= 3 ? 9.0f : 10.8f) * d;
-            badgeText.setColor(mono ? 0xFFFFFFFF : 0xFF1F1F1F);
-            badgeText.setTextSize(ts);
-            badgeText.getFontMetrics(fm);
-            canvas.drawText(glyph, ex, ey - (fm.ascent + fm.descent) * 0.5f, badgeText);
+            drawCameraBadgeContent(canvas, cam, ex, ey, r, mono, 255,
+                    vecFill, vecStroke, badgeText, fm, edgeArrowPath, distPillRect);
 
             // Distance chip
             double liveD = isNav ? MobileSpeedCameras.getSmoothedNavAlertDistM()
@@ -3848,7 +3576,7 @@ final class MobileCameraOverlay {
             }
             if (vp == null) return;
 
-            resolveMapSurfaceRect(decor, this, mapRect);
+            CameraScreenProjector.resolveMapSurfaceRect(decor, this, mapRect);
             if (mapRect.width() <= 0 || mapRect.height() <= 0) return;
 
             boolean isNav = MobileSpeedCameras.isNavigating();
@@ -3972,27 +3700,11 @@ final class MobileCameraOverlay {
 
                 boolean isSurrounding = emphasizeOnRoute && !mkr.onRoute && !isPrimary;
                 float scaleMul = isSurrounding ? (isNav ? 0.86f : 0.84f) : 1.0f;
-                float r = roadPinBaseRadiusDp(isPrimary, isNav) * d * persp * scaleMul;
+                float r = CameraScreenProjector.roadPinBaseRadiusDp(isPrimary, isNav) * d * persp * scaleMul;
                 float bx = sx;
-                float by = sy - roadPinHeadOffsetDp(isPrimary, isNav) * d * persp * scaleMul;
+                float by = sy - CameraScreenProjector.roadPinHeadOffsetDp(isPrimary, isNav) * d * persp * scaleMul;
 
-                if (!isPrimary) {
-                    int mergedInto = -1;
-                    for (int k = 0; k < slotCount; k++) {
-                        float dx = bx - slotBx[k];
-                        float dy = by - slotBy[k];
-                        float minSep = (r + slotR[k]) * 0.90f;
-                        if (dx * dx + dy * dy < minSep * minSep) {
-                            mergedInto = k;
-                            break;
-                        }
-                    }
-                    if (mergedInto >= 0) {
-                        slotExtra[mergedInto]++;
-                        continue;
-                    }
-                }
-
+                // Keep every loaded marker visible at its exact street coordinate across all zoom levels.
                 if (slotCount < MAX_SLOTS) {
                     slotIdx[slotCount] = i;
                     slotSx[slotCount] = sx;
@@ -4001,7 +3713,6 @@ final class MobileCameraOverlay {
                     slotBy[slotCount] = by;
                     slotR[slotCount] = r;
                     slotPersp[slotCount] = persp;
-                    slotExtra[slotCount] = 0;
                     slotCount++;
                 }
             }
@@ -4080,40 +3791,28 @@ final class MobileCameraOverlay {
                     badgeRing.setAlpha(pinAlpha);
                     canvas.drawRoundRect(bx - ir, by - ir, bx + ir, by + ir, icr, icr, badgeRing);
                 } else if (cam.kind == MobileSpeedCameras.KIND_MOBILE_REDLIGHT) {
-                    octPath.reset();
-                    for (int k = 0; k < 8; k++) {
-                        double ang = Math.PI / 8.0 + k * (Math.PI / 4.0);
-                        float px = bx + (float) Math.cos(ang) * outerR * 1.04f;
-                        float py = by + (float) Math.sin(ang) * outerR * 1.04f;
-                        if (k == 0) octPath.moveTo(px, py); else octPath.lineTo(px, py);
-                    }
-                    octPath.close();
+                    // Vertical signal-housing pill so red-light cameras never look like stop signs or mobile traps
+                    float pw = outerR * 0.86f;
+                    float ph = outerR * 1.12f;
+                    float pcr = pw * 0.72f;
                     if (!mono) {
                         shadowPaint.setAlpha(isSurroundingNav ? 34 : 46);
-                        canvas.save();
-                        canvas.translate(0f, 1.5f * d * persp * scaleMul);
-                        canvas.drawPath(octPath, shadowPaint);
-                        canvas.restore();
+                        canvas.drawRoundRect(bx - pw, by - ph + 1.5f * d * persp * scaleMul,
+                                bx + pw, by + ph + 1.5f * d * persp * scaleMul, pcr, pcr, shadowPaint);
                     }
-                    canvas.drawPath(octPath, badgeFill);
+                    canvas.drawRoundRect(bx - pw, by - ph, bx + pw, by + ph, pcr, pcr, badgeFill);
                     if (!mono) {
                         outerRimPaint.setColor(dark ? 0x38000000 : 0x26000000);
                         outerRimPaint.setAlpha(isSurroundingNav ? 34 : (dark ? 56 : 38));
-                        canvas.drawPath(octPath, outerRimPaint);
+                        canvas.drawRoundRect(bx - pw, by - ph, bx + pw, by + ph, pcr, pcr, outerRimPaint);
                     }
-                    float ir = (r - ringSw * 0.5f) * 1.04f;
-                    octPath.reset();
-                    for (int k = 0; k < 8; k++) {
-                        double ang = Math.PI / 8.0 + k * (Math.PI / 4.0);
-                        float px = bx + (float) Math.cos(ang) * ir;
-                        float py = by + (float) Math.sin(ang) * ir;
-                        if (k == 0) octPath.moveTo(px, py); else octPath.lineTo(px, py);
-                    }
-                    octPath.close();
+                    float ipw = r * 0.86f - ringSw * 0.5f;
+                    float iph = r * 1.12f - ringSw * 0.5f;
+                    float ipcr = ipw * 0.72f;
                     badgeRing.setStrokeWidth(ringSw);
                     badgeRing.setColor(ringColor);
                     badgeRing.setAlpha(pinAlpha);
-                    canvas.drawPath(octPath, badgeRing);
+                    canvas.drawRoundRect(bx - ipw, by - iph, bx + ipw, by + iph, ipcr, ipcr, badgeRing);
                 } else {
                     if (!mono) {
                         shadowPaint.setAlpha(isSurroundingNav ? 34 : 46);
@@ -4131,36 +3830,8 @@ final class MobileCameraOverlay {
                     canvas.drawCircle(bx, by, r - ringSw * 0.5f, badgeRing);
                 }
 
-                String glyph = cam.badgeGlyph;
-                float ts = (glyph.length() >= 3 ? (isPrimary ? 9.4f : 7.8f) : (isPrimary ? 11.0f : 9.2f)) * d * persp * scaleMul * userScale;
-                badgeText.setColor(mono ? 0xFFFFFFFF : 0xFF1F1F1F);
-                badgeText.setAlpha(pinAlpha);
-                badgeText.setTextSize(ts);
-                badgeText.getFontMetrics(fm);
-                float ty = by - (fm.ascent + fm.descent) * 0.5f;
-                canvas.drawText(glyph, bx, ty, badgeText);
-
-                // Compact +N cluster pill when multiple nearby pins collapse cleanly at zoomed-out scales
-                int extra = slotExtra[s];
-                if (extra > 0) {
-                    String extraLbl = extra > 9 ? "+9" : ("+" + extra);
-                    float cTextSize = 7.4f * d * persp;
-                    clusterText.setTextSize(cTextSize);
-                    float ctw = clusterText.measureText(extraLbl);
-                    float ch = 11.5f * d * persp;
-                    float cw = Math.max(ch, ctw + 5.2f * d * persp);
-                    float ccx = bx + r * 0.80f;
-                    float ccy = by - r * 0.78f;
-                    clusterRect.set(ccx - cw * 0.5f, ccy - ch * 0.5f, ccx + cw * 0.5f, ccy + ch * 0.5f);
-                    float ccr = ch * 0.5f;
-                    clusterFill.setColor(mono ? 0xFFFFFFFF : (dark ? 0xFFF1F3F4 : 0xFF202124));
-                    clusterFill.setAlpha(pinAlpha);
-                    canvas.drawRoundRect(clusterRect, ccr, ccr, clusterFill);
-                    clusterText.setColor(mono ? 0xFF000000 : (dark ? 0xFF202124 : 0xFFFFFFFF));
-                    clusterText.setAlpha(pinAlpha);
-                    clusterText.getFontMetrics(fm);
-                    canvas.drawText(extraLbl, ccx, ccy - (fm.ascent + fm.descent) * 0.5f, clusterText);
-                }
+                drawCameraBadgeContent(canvas, cam, bx, by, r, mono, pinAlpha,
+                        vecFill, vecStroke, badgeText, fm, edgeArrowPath, distPillRect);
 
                 if (isPrimary) {
                     double liveD = isNav ? MobileSpeedCameras.getSmoothedNavAlertDistM()
@@ -4186,6 +3857,181 @@ final class MobileCameraOverlay {
             anchorPaint.setAlpha(255);
 
             canvas.restore();
+        }
+    }
+
+    /**
+     * Draws razor-sharp, zero-emoji flat vector road-sign iconography directly on the map Canvas.
+     * Speed cameras with a known limit display the exact speed number inside the sign roundel;
+     * all other categories render clean geometric silhouettes (traffic light, camera housing,
+     * trailer box, car-gap arrows, police shield) with zero per-frame allocations.
+     */
+    private static void drawCameraBadgeContent(
+            Canvas canvas, MobileSpeedCameras.MobileCamera cam,
+            float cx, float cy, float r, boolean mono, int alpha,
+            Paint fill, Paint stroke, Paint text, Paint.FontMetrics fm,
+            Path path, RectF rect) {
+        String glyph = cam.badgeGlyph;
+        boolean numeric = glyph != null && !glyph.isEmpty() && glyph.charAt(0) >= '0' && glyph.charAt(0) <= '9';
+        if (numeric && cam.kind != MobileSpeedCameras.KIND_MOBILE_REDLIGHT
+                && cam.kind != MobileSpeedCameras.KIND_MOBILE_DISTANCE
+                && cam.kind != MobileSpeedCameras.KIND_POLICE) {
+            float ts = (glyph.length() >= 3 ? r * 0.78f : r * 0.96f);
+            text.setColor(mono ? 0xFFFFFFFF : 0xFF1A1C1E);
+            text.setAlpha(alpha);
+            text.setTextSize(ts);
+            text.getFontMetrics(fm);
+            canvas.drawText(glyph, cx, cy - (fm.ascent + fm.descent) * 0.5f, text);
+            return;
+        }
+
+        int ink = mono ? 0xFFFFFFFF : 0xFF202124;
+        fill.setAlpha(alpha);
+        stroke.setAlpha(alpha);
+
+        switch (cam.kind) {
+            case MobileSpeedCameras.KIND_MOBILE_REDLIGHT: {
+                // Vertical 3-lamp traffic light housing inside the pill badge
+                float hw = r * 0.34f;
+                float hh = r * 0.68f;
+                rect.set(cx - hw, cy - hh, cx + hw, cy + hh);
+                fill.setColor(mono ? 0xFF000000 : 0xFF202124);
+                fill.setAlpha(alpha);
+                canvas.drawRoundRect(rect, hw * 0.55f, hw * 0.55f, fill);
+                if (mono) {
+                    stroke.setColor(0xFFFFFFFF);
+                    stroke.setAlpha(alpha);
+                    stroke.setStrokeWidth(Math.max(1f, r * 0.10f));
+                    canvas.drawRoundRect(rect, hw * 0.55f, hw * 0.55f, stroke);
+                }
+                float lr = r * 0.165f;
+                float step = r * 0.40f;
+                // Top red lamp (lit)
+                fill.setColor(mono ? 0xFFFFFFFF : 0xFFFF3B30);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx, cy - step, lr, fill);
+                // Middle amber lamp (muted)
+                fill.setColor(mono ? 0xFF666666 : 0xFFF9AB00);
+                fill.setAlpha(mono ? alpha : Math.round(alpha * 0.45f));
+                canvas.drawCircle(cx, cy, lr, fill);
+                // Bottom green lamp (muted)
+                fill.setColor(mono ? 0xFF444444 : 0xFF34A853);
+                fill.setAlpha(mono ? alpha : Math.round(alpha * 0.32f));
+                canvas.drawCircle(cx, cy + step, lr, fill);
+                break;
+            }
+            case MobileSpeedCameras.KIND_TRAILER: {
+                // Semi-stationary enforcement trailer box with recessed lens + bottom skids
+                float bw = r * 0.48f;
+                float bh = r * 0.34f;
+                rect.set(cx - bw, cy - bh - r * 0.06f, cx + bw, cy + bh - r * 0.06f);
+                fill.setColor(ink);
+                fill.setAlpha(alpha);
+                canvas.drawRoundRect(rect, r * 0.12f, r * 0.12f, fill);
+                fill.setColor(mono ? 0xFF000000 : 0xFFFFFFFF);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx, cy - r * 0.06f, r * 0.18f, fill);
+                fill.setColor(mono ? 0xFFFFFFFF : 0xFFEF6C00);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx, cy - r * 0.06f, r * 0.09f, fill);
+                // Corner flash dot
+                fill.setColor(mono ? 0xFFFFFFFF : 0xFFEF6C00);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx + bw * 0.62f, cy - bh * 0.56f, r * 0.065f, fill);
+                // Ground skids / feet
+                stroke.setColor(ink);
+                stroke.setAlpha(alpha);
+                stroke.setStrokeWidth(Math.max(1f, r * 0.12f));
+                canvas.drawLine(cx - bw * 0.85f, cy + bh + r * 0.14f, cx + bw * 0.85f, cy + bh + r * 0.14f, stroke);
+                break;
+            }
+            case MobileSpeedCameras.KIND_MOBILE_DISTANCE: {
+                // Classic spacing/distance symbol: two vehicle bars + opposing horizontal gap arrows
+                float sw = Math.max(1f, r * 0.12f);
+                stroke.setColor(ink);
+                stroke.setAlpha(alpha);
+                stroke.setStrokeWidth(sw);
+                float bx = r * 0.52f;
+                float barH = r * 0.34f;
+                canvas.drawLine(cx - bx, cy - barH, cx - bx, cy + barH, stroke);
+                canvas.drawLine(cx + bx, cy - barH, cx + bx, cy + barH, stroke);
+                // Horizontal shaft
+                float ax = r * 0.30f;
+                canvas.drawLine(cx - ax, cy, cx + ax, cy, stroke);
+                // Left arrowhead
+                path.reset();
+                path.moveTo(cx - ax + r * 0.16f, cy - r * 0.16f);
+                path.lineTo(cx - ax, cy);
+                path.lineTo(cx - ax + r * 0.16f, cy + r * 0.16f);
+                // Right arrowhead
+                path.moveTo(cx + ax - r * 0.16f, cy - r * 0.16f);
+                path.lineTo(cx + ax, cy);
+                path.lineTo(cx + ax - r * 0.16f, cy + r * 0.16f);
+                canvas.drawPath(path, stroke);
+                break;
+            }
+            case MobileSpeedCameras.KIND_POLICE: {
+                // Crisp flat shield emblem
+                path.reset();
+                path.moveTo(cx, cy - r * 0.56f);
+                path.lineTo(cx + r * 0.46f, cy - r * 0.38f);
+                path.lineTo(cx + r * 0.42f, cy + r * 0.08f);
+                path.quadTo(cx + r * 0.30f, cy + r * 0.42f, cx, cy + r * 0.58f);
+                path.quadTo(cx - r * 0.30f, cy + r * 0.42f, cx - r * 0.42f, cy + r * 0.08f);
+                path.lineTo(cx - r * 0.46f, cy - r * 0.38f);
+                path.close();
+                fill.setColor(mono ? 0xFFFFFFFF : 0xFF1A73E8);
+                fill.setAlpha(alpha);
+                canvas.drawPath(path, fill);
+                // Inner center star/dot
+                fill.setColor(mono ? 0xFF000000 : 0xFFFFFFFF);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx, cy - r * 0.04f, r * 0.14f, fill);
+                break;
+            }
+            case MobileSpeedCameras.KIND_FIXED_SPEED: {
+                // Mounted box gantry camera silhouette (clean slate, zero road-closed resemblance)
+                float sw = Math.max(1f, r * 0.11f);
+                stroke.setColor(ink);
+                stroke.setAlpha(alpha);
+                stroke.setStrokeWidth(sw);
+                // Mount pole
+                canvas.drawLine(cx - r * 0.42f, cy + r * 0.48f, cx - r * 0.14f, cy + r * 0.08f, stroke);
+                // Angled camera body
+                canvas.save();
+                canvas.rotate(-22f, cx, cy - r * 0.06f);
+                rect.set(cx - r * 0.34f, cy - r * 0.28f, cx + r * 0.34f, cy + r * 0.16f);
+                fill.setColor(ink);
+                fill.setAlpha(alpha);
+                canvas.drawRoundRect(rect, r * 0.09f, r * 0.09f, fill);
+                // Front lens snout
+                rect.set(cx + r * 0.30f, cy - r * 0.19f, cx + r * 0.48f, cy + r * 0.07f);
+                canvas.drawRoundRect(rect, r * 0.05f, r * 0.05f, fill);
+                // Small white aperture dot
+                fill.setColor(mono ? 0xFF000000 : 0xFFFFFFFF);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx - r * 0.08f, cy - r * 0.06f, r * 0.09f, fill);
+                canvas.restore();
+                break;
+            }
+            default: {
+                // Mobile speed camera: crisp minimal camera body + lens + top viewfinder
+                float bw = r * 0.50f;
+                float bh = r * 0.34f;
+                rect.set(cx - r * 0.20f, cy - bh - r * 0.16f, cx + r * 0.20f, cy - bh + r * 0.04f);
+                fill.setColor(ink);
+                fill.setAlpha(alpha);
+                canvas.drawRoundRect(rect, r * 0.08f, r * 0.08f, fill);
+                rect.set(cx - bw, cy - bh + r * 0.04f, cx + bw, cy + bh + r * 0.04f);
+                canvas.drawRoundRect(rect, r * 0.12f, r * 0.12f, fill);
+                fill.setColor(mono ? 0xFF000000 : 0xFFFFFFFF);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx, cy + r * 0.04f, r * 0.21f, fill);
+                fill.setColor(mono ? 0xFFFFFFFF : 0xFFD93025);
+                fill.setAlpha(alpha);
+                canvas.drawCircle(cx, cy + r * 0.04f, r * 0.105f, fill);
+                break;
+            }
         }
     }
 
@@ -4605,7 +4451,7 @@ final class MobileCameraOverlay {
             float bottomSafeY = h - 134f * d;
 
             MobileSpeedCameras.NavRoadMarker targetMarker = cachedMarkers.get(0);
-            projectViewportPoint(targetMarker.cam.lat, targetMarker.cam.lng,
+            CameraScreenProjector.projectViewportPoint(targetMarker.cam.lat, targetMarker.cam.lng,
                     vp.lat, vp.lng, vp.zoom, vp.bearing, vp.tilt,
                     density, pivotX, pivotY, focalPx, projOut);
 

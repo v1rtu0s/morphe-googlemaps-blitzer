@@ -127,12 +127,12 @@ public final class Steer {
     private static final int MODE_TWO_WHEELER = 9;
 
     /** Live navigation driving-heartbeat & Directions mode tracking. */
-    private static volatile int directionsMode = -1;
-    private static volatile long directionsModeElapsed = 0L;
-    private static volatile boolean routeClosedSinceSession = false;
-    private static volatile long navSessionStartElapsed = 0L;
-    private static volatile long lastLiveDrivingSignalElapsed = 0L;
-    private static volatile boolean navNonDrivingHint = false;
+    static volatile int directionsMode = -1;
+    static volatile long directionsModeElapsed = 0L;
+    static volatile boolean routeClosedSinceSession = false;
+    static volatile long navSessionStartElapsed = 0L;
+    static volatile long lastLiveDrivingSignalElapsed = 0L;
+    static volatile boolean navNonDrivingHint = false;
 
     // Parsed once from travelModeSpec() (populated by MobileSpeedCamerasPatch from Steer's rewritten bytecode).
     private static volatile boolean specLoaded = false;

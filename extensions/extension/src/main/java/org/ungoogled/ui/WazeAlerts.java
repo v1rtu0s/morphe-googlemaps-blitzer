@@ -323,21 +323,32 @@ public final class WazeAlerts {
         @Override public void onProviderDisabled(String p) {}
     };
 
+    private static long listenIntervalMs = -1L;
+
+    static void onBatterySaverChanged() {
+        if (listening) MAIN.post(WazeAlerts::listen);
+    }
+
     /** GPS on while the chime is on and Maps is open or navigating; off otherwise. Main thread. */
     private static void listen() {
         Context c = Shapes.appContext();
         if (c == null) return;
         boolean want = CHIME && (resumed > 0 || navigating);
-        if (want == listening) return;
+        long targetMs = (!navigating && MobileSpeedCameras.BATTERY_SAVER) ? 3_000L : 1_000L;
+        float targetDist = (!navigating && MobileSpeedCameras.BATTERY_SAVER) ? 15f : 0f;
+        if (want == listening && (!want || targetMs == listenIntervalMs)) return;
         LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
         if (lm == null) return;
         try {
             if (want) {
                 if (c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, GPS, Looper.getMainLooper());
+                lm.removeUpdates(GPS);
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, targetMs, targetDist, GPS, Looper.getMainLooper());
+                listenIntervalMs = targetMs;
             } else {
                 lm.removeUpdates(GPS);
                 previous = null;
+                listenIntervalMs = -1L;
             }
             listening = want;
         } catch (Throwable t) {

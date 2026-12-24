@@ -16,6 +16,9 @@ if [[ "$FORCE_REBUILD" != "1" ]] && [[ -f "$DST_MPP" ]] && [[ "$(stat -c%s "$DST
   exit 0
 fi
 
+echo "[0/5] Running static contract & invariant checks..."
+python3 "$ROOT_DIR/scripts/verify-contracts.py"
+
 TC_DIR="/tmp/tc-v7"
 B6_DIR="/tmp/b7-work"
 rm -rf "$TC_DIR" "$B6_DIR"
@@ -85,6 +88,13 @@ javac -J-Xmx512m --release 11 \
   -classpath "$TC_DIR/android_compile.jar:$B6_DIR/stub_cp.jar" \
   -d "$B6_DIR/ext_classes" \
   extensions/extension/src/main/java/org/ungoogled/ui/*.java
+
+echo "[test] Running JVM unit & integration tests against compiled extension classes..."
+TC_DIR="$TC_DIR" \
+STUB_CP="$B6_DIR/stub_cp.jar" \
+EXT_CLASSES="$B6_DIR/ext_classes" \
+TEST_WORK_DIR="$B6_DIR/java_test_work" \
+  bash "$ROOT_DIR/scripts/run-java-tests.sh"
 
 find "$B6_DIR/ext_classes" -name "*.class" | sort > "$B6_DIR/ext_class_list.txt"
 java -Xmx512m -cp "$TC_DIR/d8.jar" com.android.tools.r8.D8 \

@@ -38,7 +38,7 @@ public final class SavedOnMap {
     private SavedOnMap() {}
 
     private static final int NONE = 0, HOME = 1, WORK = 2, LABEL = 3;
-    private static final int MAX_CACHED_ITEMS = 4096;
+    private static final int MAX_CACHED_ITEMS = 8192;
     private static final int MAX_GENERATORS = 6;
 
     private static final List<WeakReference<Object>> generators = new ArrayList<>(4);

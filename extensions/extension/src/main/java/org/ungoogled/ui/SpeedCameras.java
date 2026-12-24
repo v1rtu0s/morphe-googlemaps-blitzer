@@ -175,6 +175,7 @@ public final class SpeedCameras {
     private static volatile Location last;
     private static Location previous;
     private static boolean navigating, listening, tracking;
+    private static String listenRateKey = "";
     private static int resumed;
 
     // ---- settings ----------------------------------------------------------------------
@@ -323,41 +324,60 @@ public final class SpeedCameras {
         @Override public void onProviderDisabled(String p) {}
     };
 
+    static void onBatterySaverChanged() {
+        if (listening) MAIN.post(SpeedCameras::listen);
+    }
+
     /** GPS (and the rough sources) on while switched on and Maps is open or navigating; off otherwise. Main thread. */
     private static void listen() {
         Context c = Shapes.appContext();
         if (c == null) return;
         boolean want = active() && (resumed > 0 || navigating);
-        if (want == listening) return;
+        boolean needFineGps = ON || FLOCK_ALERT;
+        long gpsMs = (!navigating && MobileSpeedCameras.BATTERY_SAVER) ? 3_000L : 1_000L;
+        float gpsM = (!navigating && MobileSpeedCameras.BATTERY_SAVER) ? 15f : 0f;
+        String targetRateKey = want ? (needFineGps ? ("gps:" + gpsMs) : "rough") : "off";
+        if (want == listening && targetRateKey.equals(listenRateKey)) return;
         LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
         if (lm == null) return;
         try {
             if (want) {
                 if (c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, GPS, Looper.getMainLooper());
+                boolean wasListening = listening;
+                lm.removeUpdates(GPS);
+                lm.removeUpdates(ROUGH);
+                if (needFineGps) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, gpsMs, gpsM, GPS, Looper.getMainLooper());
+                }
                 List<String> providers = lm.getAllProviders();
                 // Android's network location only when Maps itself asks it (Location source: Android):
                 // with Google's or microG's chosen, it may be served by the other one.
                 List<String> rough = new ArrayList<>();
                 rough.add(LocationManager.PASSIVE_PROVIDER);
                 if (!Shapes.playLocation()) rough.add(LocationManager.NETWORK_PROVIDER);
+                long roughMs = needFineGps ? 10_000L : 5_000L;
+                float roughM = needFineGps ? 100f : 50f;
                 for (String p : rough) {
                     if (!providers.contains(p)) continue;
                     try {
-                        lm.requestLocationUpdates(p, 10_000L, 100f, ROUGH, Looper.getMainLooper());
+                        long pMs = LocationManager.NETWORK_PROVIDER.equals(p) ? Math.max(roughMs, 15_000L) : roughMs;
+                        float pM = LocationManager.NETWORK_PROVIDER.equals(p) ? Math.max(roughM, 120f) : roughM;
+                        lm.requestLocationUpdates(p, pMs, pM, ROUGH, Looper.getMainLooper());
                     } catch (Throwable t) {
                         android.util.Log.w("UA", "speed cameras: " + p + " location", t);
                     }
                 }
-                // To begin with, the newest fix any source still has.
-                Location known = null;
-                for (String p : providers) {
-                    Location k = lm.getLastKnownLocation(p);
-                    if (k != null && (known == null || k.getElapsedRealtimeNanos() > known.getElapsedRealtimeNanos())) known = k;
-                }
-                if (known != null) {
-                    if (LocationManager.GPS_PROVIDER.equals(known.getProvider())) located(known);
-                    else roughly(known);
+                if (!wasListening) {
+                    // To begin with, the newest fix any source still has.
+                    Location known = null;
+                    for (String p : providers) {
+                        Location k = lm.getLastKnownLocation(p);
+                        if (k != null && (known == null || k.getElapsedRealtimeNanos() > known.getElapsedRealtimeNanos())) known = k;
+                    }
+                    if (known != null) {
+                        if (LocationManager.GPS_PROVIDER.equals(known.getProvider())) located(known);
+                        else roughly(known);
+                    }
                 }
             } else {
                 lm.removeUpdates(GPS);
@@ -365,6 +385,7 @@ public final class SpeedCameras {
                 previous = null;
             }
             listening = want;
+            listenRateKey = targetRateKey;
         } catch (Throwable t) {
             android.util.Log.w("UA", "speed cameras: location", t);
         }
@@ -506,10 +527,10 @@ public final class SpeedCameras {
         }
         // Fallback when SpeedCameras patch is installed without MobileSpeedCameras
         switch (kind) {
-            case RED_LIGHT: return "\uD83D\uDED1";
+            case RED_LIGHT: return "\uD83D\uDEA6";
             case STOP: return "\uD83D\uDED1";
-            case PLATE: return "\uD83D\uDFE3";
-            default: return "\u26D4";
+            case PLATE: return "\uD83D\uDC41\uFE0F";
+            default: return "\uD83D\uDCF7";
         }
     }
 
@@ -567,7 +588,9 @@ public final class SpeedCameras {
             if (added >= max) break;
             Object list = lists.get(cam.kind);
             if (list == null && !lists.containsKey(cam.kind)) {
-                list = SavedOnMap.cachedListInfo("ungoogled:cameras:" + style + ":" + cam.kind, "CUSTOM", listName(cam.kind), emoji(cam.kind));
+                String listEmoji = emoji(cam.kind);
+                list = SavedOnMap.cachedListInfo("ungoogled:cameras:v3:" + style + ":" + cam.kind + ":"
+                        + Integer.toHexString(listEmoji.hashCode()), "CUSTOM", listName(cam.kind), listEmoji);
                 lists.put(cam.kind, list);
             }
             String title = pinTitle(cam);
