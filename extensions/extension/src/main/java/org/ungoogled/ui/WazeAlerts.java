@@ -58,6 +58,12 @@ public final class WazeAlerts {
             "Police", "Crashes", "Hazards", "Traffic jams", "Road closures and construction", "Speed cameras", "Everything else",
     };
     private static final String[] KIND_NAMES = {"Police", "Crash", "Hazard", "Traffic jam", "Road closure", "Speed camera", "Waze alert"};
+    private static final String[] KIND_LABELS_DE = {
+            "Polizei", "Unf\u00E4lle", "Gefahren", "Staus", "Sperrungen & Baustellen", "Blitzer", "Sonstiges",
+    };
+    private static final String[] KIND_NAMES_DE = {"Polizei", "Unfall", "Gefahr", "Stau", "Sperrung", "Blitzer", "Waze-Meldung"};
+    static String[] kindLabels() { return I18n.isGerman() ? KIND_LABELS_DE : KIND_LABELS; }
+    private static String[] kindNames() { return I18n.isGerman() ? KIND_NAMES_DE : KIND_NAMES; }
     private static final String[] KIND_EMOJI = {
             "👮",         // police officer
             "💥",         // collision
@@ -165,13 +171,14 @@ public final class WazeAlerts {
     /** "Police, Crashes": the kinds ticked, or "None". */
     static String kindsSummary(Context c) {
         int mask = kinds(c);
+        String[] labels = kindLabels();
         StringBuilder out = new StringBuilder();
-        for (int i = 0; i < KIND_LABELS.length; i++) {
+        for (int i = 0; i < labels.length; i++) {
             if ((mask & (1 << i)) == 0) continue;
             if (out.length() > 0) out.append(", ");
-            out.append(KIND_LABELS[i]);
+            out.append(labels[i]);
         }
-        return out.length() == 0 ? "None" : out.toString();
+        return out.length() == 0 ? I18n.none() : out.toString();
     }
 
     /** At every Activity attach and after a change in Waze & external data source: re-reads the settings. */
@@ -287,22 +294,31 @@ public final class WazeAlerts {
 
     /** For Waze & external data source: the last word from Waze, in a line. */
     static String status() {
-        if (!ON) return "Off";
+        if (!ON) return I18n.off();
         long at = receivedAt;
-        if (at == 0) return "Nothing from Waze yet. Waze sends its alerts while it is open; tap to ask again";
+        if (at == 0) return I18n.tr(
+                "Nothing from Waze yet. Waze sends its alerts while it is open; tap to ask again",
+                "Noch nichts von Waze. Waze sendet Meldungen, solange es ge\u00F6ffnet ist; tippen zum Abfragen");
         int n = receivedCount, shown = 0;
         for (Alert a : alerts) if ((KINDS & (1 << a.kind)) != 0) shown++;
-        String count = n == 1 ? "1 alert" : n + " alerts";
-        if (n > 0 && shown != n) count += ", " + shown + " of the types chosen";
-        return count + " from Waze, " + ago(SystemClock.elapsedRealtime() - at);
+        String count = I18n.isGerman()
+                ? (n == 1 ? "1 Meldung" : n + " Meldungen")
+                : (n == 1 ? "1 alert" : n + " alerts");
+        if (n > 0 && shown != n) {
+            count += I18n.isGerman()
+                    ? ", " + shown + " ausgew\u00E4hlte Arten"
+                    : ", " + shown + " of the types chosen";
+        }
+        return count + I18n.tr(" from Waze, ", " von Waze, ") + ago(SystemClock.elapsedRealtime() - at);
     }
 
     /** "just now", "40 seconds ago", "3 minutes ago". */
     static String ago(long ms) {
         long s = ms / 1000;
-        if (s < 5) return "just now";
-        if (s < 60) return s + " seconds ago";
+        if (s < 5) return I18n.tr("just now", "gerade eben");
+        if (s < 60) return I18n.isGerman() ? "vor " + s + " Sekunden" : s + " seconds ago";
         long m = s / 60;
+        if (I18n.isGerman()) return m == 1 ? "vor 1 Minute" : "vor " + m + " Minuten";
         return m == 1 ? "a minute ago" : m + " minutes ago";
     }
 
@@ -433,7 +449,7 @@ public final class WazeAlerts {
 
     /** Waze's own title ("Police reported ahead"), else the kind. */
     static String label(Alert a) {
-        return a.title.isEmpty() ? KIND_NAMES[a.kind] : a.title;
+        return a.title.isEmpty() ? kindNames()[a.kind] : a.title;
     }
 
     /**
@@ -460,7 +476,7 @@ public final class WazeAlerts {
         String title = base.toLowerCase(java.util.Locale.ROOT).contains("waze") ? base : (base + " · Waze");
         String sub = (best.description != null && !best.description.isEmpty())
                 ? best.description
-                : "Waze community report";
+                : I18n.tr("Waze community report", "Waze-Community-Meldung");
         return new String[]{title, sub};
     }
 
@@ -475,11 +491,12 @@ public final class WazeAlerts {
             if ((KINDS & (1 << a.kind)) == 0) continue;
             Object list = lists.get(a.kind);
             if (list == null && !lists.containsKey(a.kind)) {
-                list = SavedOnMap.cachedListInfo("ungoogled:waze:" + a.kind, "CUSTOM", KIND_LABELS[a.kind], KIND_EMOJI[a.kind]);
+                list = SavedOnMap.cachedListInfo("ungoogled:waze:" + a.kind, "CUSTOM", kindLabels()[a.kind], KIND_EMOJI[a.kind]);
                 lists.put(a.kind, list);
             }
             String name = label(a);
-            Object item = SavedOnMap.cachedItem(0, 0, a.lat, a.lng, name, a.description.isEmpty() ? "From Waze" : a.description, 0, list, false);
+            Object item = SavedOnMap.cachedItem(0, 0, a.lat, a.lng, name,
+                    a.description.isEmpty() ? I18n.tr("From Waze", "Von Waze") : a.description, 0, list, false);
             if (item != null) out.add(item);
         }
         return out;

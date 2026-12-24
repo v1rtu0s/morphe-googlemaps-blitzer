@@ -88,6 +88,15 @@ public final class MobileSpeedCameras {
             "Vector road-sign pins (custom icons, no emojis)",
     };
 
+    private static final String[] RENDER_MODE_LABELS_DE = {
+            "Native Karten-Pins (Google Maps · nur Emoji)",
+            "Vektor-Verkehrsschild-Pins (eigene Symbole, ohne Emojis)",
+    };
+
+    static String[] renderModeLabels() {
+        return I18n.isGerman() ? RENDER_MODE_LABELS_DE : RENDER_MODE_LABELS;
+    }
+
     /** Marker size & label density presets (applies to native label footprint and overlay badge scale). */
     public static final int MARKER_SIZE_MINIMAL = 0;
     public static final int MARKER_SIZE_COMPACT = 1;
@@ -101,6 +110,17 @@ public final class MobileSpeedCameras {
             "Large · Full callout (big)",
     };
 
+    private static final String[] MARKER_SIZE_LABELS_DE = {
+            "Minimal · Nur Symbol (klein)",
+            "Kompakt · Nur Tempolimit",
+            "Standard · Tempo & Typ",
+            "Gro\u00DF · Vollst\u00E4ndige Anzeige",
+    };
+
+    static String[] markerSizeLabels() {
+        return I18n.isGerman() ? MARKER_SIZE_LABELS_DE : MARKER_SIZE_LABELS;
+    }
+
     /** Four varied, high-contrast native map pin icon sets. */
     public static final int ICON_STYLE_BOLD = 0;
     public static final int ICON_STYLE_ALERT = 1;
@@ -113,6 +133,17 @@ public final class MobileSpeedCameras {
             "Geometric tags · \uD83D\uDD3A \uD83D\uDD36 \uD83D\uDEA6 \u2194\uFE0F \uD83D\uDD37 \uD83D\uDCF9",
             "Compact clarity · \u2757 \uD83D\uDCE6 \uD83D\uDEA5 \u23F3 \uD83D\uDEE1\uFE0F \uD83D\uDD2D",
     };
+
+    private static final String[] ICON_STYLE_LABELS_DE = {
+            "Taktische Symbole (empfohlen) · \u26A1 \uD83D\uDE90 \uD83D\uDEA6 \uD83D\uDCCF \uD83D\uDE93 \uD83D\uDCF8",
+            "Signalleuchten · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83C\uDFA5",
+            "Geometrische Marken · \uD83D\uDD3A \uD83D\uDD36 \uD83D\uDEA6 \u2194\uFE0F \uD83D\uDD37 \uD83D\uDCF9",
+            "Kompakte Klarheit · \u2757 \uD83D\uDCE6 \uD83D\uDEA5 \u23F3 \uD83D\uDEE1\uFE0F \uD83D\uDD2D",
+    };
+
+    static String[] iconStyleLabels() {
+        return I18n.isGerman() ? ICON_STYLE_LABELS_DE : ICON_STYLE_LABELS;
+    }
 
     /** Per-category icon slots shared with fixed cameras and Flock plate readers. */
     static final int ICON_SLOT_MOBILE = 0;
@@ -136,6 +167,21 @@ public final class MobileSpeedCameras {
             "Stop-sign camera",
     };
 
+    private static final String[] ICON_SLOT_LABELS_DE = {
+            "Mobiler Blitzer",
+            "Blitzer-Anh\u00E4nger",
+            "Ampelblitzer",
+            "Abstandsblitzer",
+            "Polizei & Kontrollen",
+            "Fester Blitzer",
+            "Flock-Kennzeichenscanner",
+            "Stoppschild-Blitzer",
+    };
+
+    static String[] iconSlotLabels() {
+        return I18n.isGerman() ? ICON_SLOT_LABELS_DE : ICON_SLOT_LABELS;
+    }
+
     private static final float[] OVERLAY_MARKER_SCALES = {0.78f, 0.90f, 1.00f, 1.30f};
 
     private static final double WATCHER_MIN_LOOKAHEAD_M = 380.0;
@@ -154,6 +200,17 @@ public final class MobileSpeedCameras {
             "Minimal · 10 min in nav, 30 min on map",
     };
 
+    private static final String[] PROFILE_LABELS_DE = {
+            "Ausgewogen · 2 Min. Navigation, 5 Min. Karte",
+            "H\u00E4ufig · 30 s Navigation, 90 s Karte",
+            "Entspannt · 5 Min. Navigation, 15 Min. Karte",
+            "Minimal · 10 Min. Navigation, 30 Min. Karte",
+    };
+
+    static String[] profileLabels() {
+        return I18n.isGerman() ? PROFILE_LABELS_DE : PROFILE_LABELS;
+    }
+
     /** Selectable camera data source modes. */
     public static final int SOURCE_BLITZER_MOBILE = 0;
     public static final int SOURCE_BLITZER_ALL = 1;
@@ -165,11 +222,31 @@ public final class MobileSpeedCameras {
             "All sources · Blitzer.de, OpenStreetMap & Waze",
     };
 
+    private static final String[] SOURCE_LABELS_DE = {
+            "Blitzer.de · Mobil & Anh\u00E4nger",
+            "Blitzer.de · Mobil, Anh\u00E4nger & fest",
+            "Alle Quellen · Blitzer.de, OpenStreetMap & Waze",
+    };
+
+    static String[] sourceLabels() {
+        return I18n.isGerman() ? SOURCE_LABELS_DE : SOURCE_LABELS;
+    }
+
     public static final String[] CONFIRM_LABELS = {
             "All reports (0+ confirmations)",
             "Confirmed reports (1+)",
             "High confidence only (3+)",
     };
+
+    private static final String[] CONFIRM_LABELS_DE = {
+            "Alle Meldungen (ab 0 Best\u00E4tigungen)",
+            "Best\u00E4tigte Meldungen (ab 1)",
+            "Nur hohe Zuverl\u00E4ssigkeit (ab 3)",
+    };
+
+    static String[] confirmLabels() {
+        return I18n.isGerman() ? CONFIRM_LABELS_DE : CONFIRM_LABELS;
+    }
     private static final int[] CONFIRM_THRESHOLDS = {0, 1, 3};
 
     /** Normalized enforcement camera kinds. */
@@ -569,6 +646,9 @@ public final class MobileSpeedCameras {
             if (low.contains("km/h") || low.contains("mph") || low.contains("mobile") || low.contains("fixed")
                     || low.contains("trailer") || low.contains("red light") || low.contains("distance")
                     || low.contains("police") || low.contains("on route") || low.contains("blitzer")
+                    || low.contains("ampel") || low.contains("anh\u00E4nger") || low.contains("abstand")
+                    || low.contains("polizei") || low.contains("fest") || low.contains("mobil")
+                    || low.contains("auf route") || low.contains("stopp")
                     || "flock".equals(low) || "stop cam".equals(low) || low.endsWith("cam")) {
                 return true;
             }
@@ -1428,11 +1508,11 @@ public final class MobileSpeedCameras {
         MobileCamera testCam = new MobileCamera(
                 "debug:aa_test",
                 0.0, 0.0, KIND_MOBILE_SPEED, "50 km/h", 50,
-                "Test Road (Android Auto preview)", 5,
+                I18n.tr("Test Road (Android Auto preview)", "Teststra\u00DFe (Android-Auto-Vorschau)"), 5,
                 nowWall - 5 * 60_000L, nowWall - 60_000L,
-                "Preview", ORIGIN_BLITZER, nowWall);
+                I18n.tr("Preview", "Vorschau"), ORIGIN_BLITZER, nowWall);
         Chime.mobileCamera(true);
-        return MobileWatcherService.postAaAlert(c, testCam, 350.0, "ROAD AHEAD");
+        return MobileWatcherService.postAaAlert(c, testCam, 350.0, I18n.tr("ROAD AHEAD", "VORAUS"));
     }
 
     public static void setBatterySaver(Context c, boolean on) {
@@ -1545,7 +1625,7 @@ public final class MobileSpeedCameras {
             }
             if (i + 1 < previewSlots.length) sb.append(' ');
         }
-        if (anyCustom) sb.append(" · custom");
+        if (anyCustom) sb.append(I18n.tr(" · custom", " · benutzerdefiniert"));
         return sb.toString();
     }
 
@@ -2519,12 +2599,12 @@ public final class MobileSpeedCameras {
 
     private static String shortKindWord(int kind) {
         switch (kind) {
-            case KIND_TRAILER: return "Trailer";
-            case KIND_MOBILE_REDLIGHT: return "Red light";
-            case KIND_MOBILE_DISTANCE: return "Distance";
-            case KIND_POLICE: return "Police";
-            case KIND_FIXED_SPEED: return "Fixed cam";
-            default: return "Mobile cam";
+            case KIND_TRAILER: return I18n.tr("Trailer", "Anh\u00E4nger");
+            case KIND_MOBILE_REDLIGHT: return I18n.tr("Red light", "Ampel");
+            case KIND_MOBILE_DISTANCE: return I18n.tr("Distance", "Abstand");
+            case KIND_POLICE: return I18n.tr("Police", "Polizei");
+            case KIND_FIXED_SPEED: return I18n.tr("Fixed cam", "Fest");
+            default: return I18n.tr("Mobile cam", "Mobil");
         }
     }
 
@@ -2544,16 +2624,16 @@ public final class MobileSpeedCameras {
         }
         if (size == MARKER_SIZE_LARGE) {
             String full = label(cam);
-            return (isAlertPin || onRoute) ? (full + " · ON ROUTE") : full;
+            return (isAlertPin || onRoute) ? (full + I18n.tr(" · ON ROUTE", " · AUF ROUTE")) : full;
         }
         // MARKER_SIZE_STANDARD: ultra-scannable speed limit front-and-center
         if (!speedNum.isEmpty()) {
             if (cam.kind == KIND_MOBILE_REDLIGHT) {
-                return speedNum + " · Red light";
+                return speedNum + I18n.tr(" · Red light", " · Ampel");
             } else if (cam.kind == KIND_TRAILER) {
-                return speedNum + " · Trailer";
+                return speedNum + I18n.tr(" · Trailer", " · Anh\u00E4nger");
             } else if (cam.kind == KIND_MOBILE_DISTANCE) {
-                return speedNum + " · Distance";
+                return speedNum + I18n.tr(" · Distance", " · Abstand");
             } else {
                 return speedNum + " km/h";
             }
@@ -4305,24 +4385,26 @@ public final class MobileSpeedCameras {
     static String debugNavStatusLine() {
         if (!debugNavActive) return "";
         boolean exactFixed = isExactStationaryCamera(debugPrimaryCam);
-        String mode = debugPrimaryCam != null && !debugPrimaryCam.id.startsWith("debug:") ? "Live trap" : shortKindTag(debugPrimaryCam);
+        String mode = debugPrimaryCam != null && !debugPrimaryCam.id.startsWith("debug:")
+                ? I18n.tr("Live trap", "Live-Blitzer")
+                : shortKindTag(debugPrimaryCam);
         String distStr;
         if (exactFixed && debugRemainingM <= 0.0) {
-            distStr = "Passed";
+            distStr = I18n.tr("Passed", "Vorbei");
         } else {
             long meters = Math.max(10L, Math.round(Math.abs(debugRemainingM)));
             distStr = (exactFixed ? "" : "~") + meters + " m";
         }
-        return String.format(Locale.ROOT, "Preview · %s · %s · %d km/h",
-                mode, distStr, Math.round(debugSpeedKmh));
+        return String.format(Locale.ROOT, "%s · %s · %s · %d km/h",
+                I18n.tr("Preview", "Vorschau"), mode, distStr, Math.round(debugSpeedKmh));
     }
 
     private static String shortKindTag(MobileCamera c) {
-        if (c == null) return "Simulated";
+        if (c == null) return I18n.tr("Simulated", "Simulation");
         switch (c.kind) {
-            case KIND_TRAILER: return "Trailer";
-            case KIND_FIXED_SPEED: return "Fixed cam";
-            default: return "Mobile trap";
+            case KIND_TRAILER: return I18n.tr("Trailer", "Anh\u00E4nger");
+            case KIND_FIXED_SPEED: return I18n.tr("Fixed cam", "Fest");
+            default: return I18n.tr("Mobile trap", "Mobil");
         }
     }
 
@@ -5103,13 +5185,15 @@ public final class MobileSpeedCameras {
     // ---- status & formatting -----------------------------------------------------------
 
     static String status() {
-        if (!ON) return "Off";
-        if (busy) return "Refreshing nearby traps...";
+        if (!ON) return I18n.off();
+        if (busy) return I18n.tr("Refreshing nearby traps...", "Aktualisiere Blitzer in der N\u00E4he...");
         if (BlitzerApiClient.fetchedAtElapsed == 0L) {
             if (BlitzerApiClient.lastError != null) {
-                return "Couldn't refresh (" + BlitzerApiClient.lastError + ") · tap to retry";
+                return I18n.tr("Couldn't refresh (", "Aktualisierung fehlgeschlagen (")
+                        + BlitzerApiClient.lastError
+                        + I18n.tr(") · tap to retry", ") · zum Wiederholen tippen");
             }
-            return "Ready · tap to refresh nearby traps";
+            return I18n.tr("Ready · tap to refresh nearby traps", "Bereit · zum Aktualisieren tippen");
         }
         long ageMs = SystemClock.elapsedRealtime() - BlitzerApiClient.fetchedAtElapsed;
         int minConfs = CONFIRM_THRESHOLDS[MIN_CONFIRMS_IDX];
@@ -5128,31 +5212,38 @@ public final class MobileSpeedCameras {
         }
         int total = mobileCount + trailerCount + fixedCount + otherCount;
         StringBuilder breakdown = new StringBuilder();
-        breakdown.append(total == 1 ? "1 active trap" : total + " active traps");
+        if (I18n.isGerman()) {
+            breakdown.append(total == 1 ? "1 aktiver Blitzer" : total + " aktive Blitzer");
+        } else {
+            breakdown.append(total == 1 ? "1 active trap" : total + " active traps");
+        }
         if (total > 0) {
             breakdown.append(" (");
             boolean first = true;
-            if (mobileCount > 0) { breakdown.append(mobileCount).append(" mobile"); first = false; }
-            if (trailerCount > 0) { if (!first) breakdown.append(", "); breakdown.append(trailerCount).append(" trailers"); first = false; }
-            if (fixedCount > 0) { if (!first) breakdown.append(", "); breakdown.append(fixedCount).append(" fixed"); first = false; }
-            if (otherCount > 0) { if (!first) breakdown.append(", "); breakdown.append(otherCount).append(" other"); }
+            if (mobileCount > 0) { breakdown.append(mobileCount).append(I18n.tr(" mobile", " mobil")); first = false; }
+            if (trailerCount > 0) { if (!first) breakdown.append(", "); breakdown.append(trailerCount).append(I18n.tr(" trailers", " Anh\u00E4nger")); first = false; }
+            if (fixedCount > 0) { if (!first) breakdown.append(", "); breakdown.append(fixedCount).append(I18n.tr(" fixed", " fest")); first = false; }
+            if (otherCount > 0) { if (!first) breakdown.append(", "); breakdown.append(otherCount).append(I18n.tr(" other", " weitere")); }
             breakdown.append(')');
         }
-        breakdown.append(" · Updated ").append(WazeAlerts.ago(ageMs));
-        if (BlitzerApiClient.lastError != null) breakdown.append(" · retry: ").append(BlitzerApiClient.lastError);
-        else breakdown.append(" · tap to refresh");
+        breakdown.append(I18n.tr(" · Updated ", " · Aktualisiert ")).append(WazeAlerts.ago(ageMs));
+        if (BlitzerApiClient.lastError != null) {
+            breakdown.append(I18n.tr(" · retry: ", " · Wiederholung: ")).append(BlitzerApiClient.lastError);
+        } else {
+            breakdown.append(I18n.tr(" · tap to refresh", " · zum Aktualisieren tippen"));
+        }
         return breakdown.toString();
     }
 
     static String label(MobileCamera cam) {
         String what;
         switch (cam.kind) {
-            case KIND_TRAILER: what = "Enforcement trailer"; break;
-            case KIND_MOBILE_REDLIGHT: what = "Mobile red-light camera"; break;
-            case KIND_MOBILE_DISTANCE: what = "Distance control camera"; break;
-            case KIND_POLICE: what = "Police / radar control"; break;
-            case KIND_FIXED_SPEED: what = "Fixed speed camera"; break;
-            default: what = "Mobile speed camera";
+            case KIND_TRAILER: what = I18n.tr("Enforcement trailer", "Blitzer-Anh\u00E4nger"); break;
+            case KIND_MOBILE_REDLIGHT: what = I18n.tr("Mobile red-light camera", "Mobiler Ampelblitzer"); break;
+            case KIND_MOBILE_DISTANCE: what = I18n.tr("Distance control camera", "Abstandsblitzer"); break;
+            case KIND_POLICE: what = I18n.tr("Police / radar control", "Polizei / Radarkontrolle"); break;
+            case KIND_FIXED_SPEED: what = I18n.tr("Fixed speed camera", "Fester Blitzer"); break;
+            default: what = I18n.tr("Mobile speed camera", "Mobiler Blitzer");
         }
         StringBuilder sb = new StringBuilder(what);
         if (!cam.vmax.isEmpty()) {
@@ -5160,9 +5251,9 @@ public final class MobileSpeedCameras {
         }
         if (cam.origin == ORIGIN_BLITZER) {
             if (cam.confirmations > 0) {
-                sb.append(" · \u2713 ").append(cam.confirmations).append("x confirmed");
+                sb.append(" · \u2713 ").append(cam.confirmations).append(I18n.tr("x confirmed", "x best\u00E4tigt"));
             } else if (cam.kind != KIND_FIXED_SPEED) {
-                sb.append(" · 1x reported");
+                sb.append(I18n.tr(" · 1x reported", " · 1x gemeldet"));
             }
         } else if (cam.origin == ORIGIN_WAZE) {
             sb.append(" · Waze live");
@@ -5177,12 +5268,13 @@ public final class MobileSpeedCameras {
         if (min < 60L) return min + "m";
         long hrs = min / 60L;
         if (hrs < 48L) return hrs + "h";
-        return (hrs / 24L) + "d";
+        return (hrs / 24L) + (I18n.isGerman() ? "T" : "d");
     }
 
     static String subtitle(MobileCamera cam, long nowMs) {
         long refTime = Math.max(cam.createdAtMs, cam.confirmedAtMs);
-        String age = formatAgeCompact(Math.max(60_000L, nowMs - refTime)) + " ago";
+        String compactAge = formatAgeCompact(Math.max(60_000L, nowMs - refTime));
+        String age = I18n.isGerman() ? ("vor " + compactAge) : (compactAge + " ago");
         StringBuilder sb = new StringBuilder();
         if (!cam.street.isEmpty()) {
             sb.append(cam.street);
@@ -5190,15 +5282,19 @@ public final class MobileSpeedCameras {
         if (cam.origin == ORIGIN_BLITZER) {
             if (sb.length() > 0) sb.append(" · ");
             if (cam.confirmations > 0) {
-                sb.append(cam.confirmations).append(cam.confirmations == 1 ? " confirmation" : " confirmations");
+                if (I18n.isGerman()) {
+                    sb.append(cam.confirmations).append(cam.confirmations == 1 ? " Best\u00E4tigung" : " Best\u00E4tigungen");
+                } else {
+                    sb.append(cam.confirmations).append(cam.confirmations == 1 ? " confirmation" : " confirmations");
+                }
             } else if (cam.kind != KIND_FIXED_SPEED) {
-                sb.append("Fresh report");
+                sb.append(I18n.tr("Fresh report", "Neue Meldung"));
             } else {
-                sb.append("Stationary");
+                sb.append(I18n.tr("Stationary", "Station\u00E4r"));
             }
         } else if (cam.origin == ORIGIN_WAZE) {
             if (sb.length() > 0) sb.append(" · ");
-            sb.append("Waze community report");
+            sb.append(I18n.tr("Waze community report", "Waze-Meldung"));
         } else if (cam.origin == ORIGIN_OSM) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append("OpenStreetMap");
@@ -5206,7 +5302,7 @@ public final class MobileSpeedCameras {
         if (sb.length() > 0) sb.append(" · ");
         sb.append(age);
         if (!isExactStationaryCamera(cam)) {
-            sb.append(" · Approx. location");
+            sb.append(I18n.tr(" · Approx. location", " · Ungef\u00E4hre Position"));
         }
         if (!cam.infoNote.isEmpty()) {
             sb.append(" · ").append(cam.infoNote);
@@ -5216,12 +5312,12 @@ public final class MobileSpeedCameras {
 
     private static String listTitle(int kind) {
         switch (kind) {
-            case KIND_TRAILER: return "Enforcement trailers";
-            case KIND_MOBILE_REDLIGHT: return "Red-light cameras";
-            case KIND_MOBILE_DISTANCE: return "Distance cameras";
-            case KIND_POLICE: return "Police & traffic warnings";
-            case KIND_FIXED_SPEED: return "Fixed & section cameras";
-            default: return "Mobile speed cameras";
+            case KIND_TRAILER: return I18n.tr("Enforcement trailers", "Blitzer-Anh\u00E4nger");
+            case KIND_MOBILE_REDLIGHT: return I18n.tr("Red-light cameras", "Ampelblitzer");
+            case KIND_MOBILE_DISTANCE: return I18n.tr("Distance cameras", "Abstandsblitzer");
+            case KIND_POLICE: return I18n.tr("Police & traffic warnings", "Polizei & Verkehrswarnungen");
+            case KIND_FIXED_SPEED: return I18n.tr("Fixed & section cameras", "Feste & Streckenblitzer");
+            default: return I18n.tr("Mobile speed cameras", "Mobile Blitzer");
         }
     }
 

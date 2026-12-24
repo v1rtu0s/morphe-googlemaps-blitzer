@@ -2136,7 +2136,7 @@ final class MobileCameraOverlay {
             if (fabView != null) {
                 fabView.invalidate();
             }
-            Toast.makeText(ctx, "Watcher mode off", Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, I18n.tr("Watcher mode off", "W\u00E4chter-Modus aus"), Toast.LENGTH_SHORT).show();
             syncUiNow();
             return;
         }
@@ -2149,7 +2149,9 @@ final class MobileCameraOverlay {
                     == android.content.pm.PackageManager.PERMISSION_GRANTED;
         } catch (Throwable ignored) {}
         if (!hasLoc) {
-            Toast.makeText(ctx, "Grant Location permission to Maps for Watcher mode", Toast.LENGTH_LONG).show();
+            Toast.makeText(ctx, I18n.tr(
+                    "Grant Location permission to Maps for Watcher mode",
+                    "Standortberechtigung f\u00FCr Maps aktivieren (W\u00E4chter-Modus)"), Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -2171,7 +2173,7 @@ final class MobileCameraOverlay {
         if (fabView != null) {
             fabView.invalidate();
         }
-        Toast.makeText(ctx, "Watcher mode active", Toast.LENGTH_SHORT).show();
+        Toast.makeText(ctx, I18n.tr("Watcher mode active", "W\u00E4chter-Modus aktiv"), Toast.LENGTH_SHORT).show();
         syncUiNow();
         if (navRoadMarkersView != null) {
             navRoadMarkersView.forceRefreshNow();
@@ -2531,7 +2533,9 @@ final class MobileCameraOverlay {
                 setElevation(6f * d);
             }
             this.icon = new RadarFabDrawable(d, dark);
-            setContentDescription("Toggle Watcher mode and scan speed traps");
+            setContentDescription(I18n.tr(
+                    "Toggle Watcher mode and scan speed traps",
+                    "W\u00E4chter-Modus umschalten und Blitzer suchen"));
         }
 
         void syncAnimation() {
@@ -4343,7 +4347,7 @@ final class MobileCameraOverlay {
 
             // Sleek Material 3 floating distance chip
             String calloutStr = showPassed
-                    ? "Passed"
+                    ? I18n.tr("Passed", "Vorbei")
                     : ((exactFixed ? "" : "~") + formatAlertDistance(visualDistM));
             float textW = calloutText.measureText(calloutStr);
             float tagH = 22f * d;
@@ -4839,7 +4843,7 @@ final class MobileCameraOverlay {
 
             // Right: Sleek tonal-to-vivid Material 3 distance pill
             String distStr = showPassed
-                    ? "Passed"
+                    ? I18n.tr("Passed", "Vorbei")
                     : ((exactFixed ? "" : "~") + formatAlertDistance(liveDistM));
             distPaint.setTextSize((exactFixed || showPassed) ? 15.5f * d : 14.5f * d);
             float distW = Math.round(82f * d);
@@ -4871,7 +4875,7 @@ final class MobileCameraOverlay {
             if (!exactFixed && !showPassed) {
                 canvas.drawText(distStr, pillRect.centerX(), rcy - 4.5f * d - (fm.ascent + fm.descent) * 0.5f, distPaint);
                 approxSubPaint.getFontMetrics(fm);
-                canvas.drawText("approx.", pillRect.centerX(), rcy + 10.5f * d - (fm.ascent + fm.descent) * 0.5f, approxSubPaint);
+                canvas.drawText(I18n.tr("approx.", "ca."), pillRect.centerX(), rcy + 10.5f * d - (fm.ascent + fm.descent) * 0.5f, approxSubPaint);
             } else {
                 canvas.drawText(distStr, pillRect.centerX(), rcy - (fm.ascent + fm.descent) * 0.5f, distPaint);
             }
@@ -4882,16 +4886,20 @@ final class MobileCameraOverlay {
 
             String kicker;
             if (showPassed) {
-                kicker = "Camera passed";
+                kicker = I18n.tr("Camera passed", "Blitzer passiert");
                 kickerPaint.setColor(dark ? 0xFF81C995 : 0xFF1E8E3E);
             } else if (watcherAlertMode) {
-                kicker = "Watcher \u00B7 Road ahead";
+                kicker = I18n.tr("Watcher \u00B7 Road ahead", "W\u00E4chter \u00B7 Voraus");
                 kickerPaint.setColor(dark ? 0xFFF28B82 : 0xFFC5221F);
             } else if (exactFixed) {
-                kicker = activeAlertOnRoute ? "Fixed camera \u00B7 On route" : "Fixed camera \u00B7 Ahead";
+                kicker = activeAlertOnRoute
+                        ? I18n.tr("Fixed camera \u00B7 On route", "Fester Blitzer \u00B7 Auf Route")
+                        : I18n.tr("Fixed camera \u00B7 Ahead", "Fester Blitzer \u00B7 Voraus");
                 kickerPaint.setColor(dark ? 0xFFF28B82 : 0xFFC5221F);
             } else {
-                kicker = activeAlertOnRoute ? "Mobile trap \u00B7 On route" : "Mobile trap \u00B7 Ahead";
+                kicker = activeAlertOnRoute
+                        ? I18n.tr("Mobile trap \u00B7 On route", "Mobiler Blitzer \u00B7 Auf Route")
+                        : I18n.tr("Mobile trap \u00B7 Ahead", "Mobiler Blitzer \u00B7 Voraus");
                 kickerPaint.setColor(dark ? 0xFFF28B82 : 0xFFC5221F);
             }
             kicker = ellipsize(kicker, kickerPaint, maxTextW);
@@ -4909,13 +4917,13 @@ final class MobileCameraOverlay {
             }
             if (cam.confirmations > 0) {
                 if (subBuf.length() > 0) subBuf.append(" \u00B7 ");
-                subBuf.append(cam.confirmations).append(" confirmed");
+                subBuf.append(cam.confirmations).append(I18n.tr(" confirmed", " best\u00E4tigt"));
             }
             if (!cam.street.isEmpty()) {
                 if (subBuf.length() > 0) subBuf.append(" \u00B7 ");
                 subBuf.append(cam.street);
             }
-            if (subBuf.length() == 0) subBuf.append("Tap to dismiss");
+            if (subBuf.length() == 0) subBuf.append(I18n.tr("Tap to dismiss", "Tippen zum Schlie\u00DFen"));
             String sub = ellipsize(subBuf.toString(), subPaint, maxTextW);
             subPaint.setColor(dark ? 0xFFBDC1C6 : 0xFF5F6368);
             canvas.drawText(sub, textLeft, rcy + 19.5f * d, subPaint);
@@ -5056,7 +5064,7 @@ final class MobileCameraOverlay {
 
             // Right: High-contrast monochrome distance chip (inverted white when <= 220 m imminent)
             String distStr = showPassed
-                    ? "Passed"
+                    ? I18n.tr("Passed", "Vorbei")
                     : ((exactFixed ? "" : "~") + formatAlertDistance(liveDistM));
             float pillW = Math.round(76f * d);
             float pillH = Math.round(32f * d);
@@ -5082,12 +5090,12 @@ final class MobileCameraOverlay {
             // Center: Crisp monochrome title & subtitle
             float textLeft = rcx + r + 11f * d;
             float maxTextW = Math.max(40f * d, pLeft - textLeft - 8f * d);
-            String title = showPassed ? "Camera passed" : shortKindTitle(cam.kind);
+            String title = showPassed ? I18n.tr("Camera passed", "Blitzer passiert") : shortKindTitle(cam.kind);
             canvas.drawText(ellipsize(title, titlePaint, maxTextW), textLeft, cy - 3.5f * d, titlePaint);
 
             subBuf.setLength(0);
             if (!showPassed) {
-                subBuf.append(activeAlertOnRoute ? "On route" : "Ahead");
+                subBuf.append(activeAlertOnRoute ? I18n.tr("On route", "Auf Route") : I18n.tr("Ahead", "Voraus"));
                 if (speedMs >= 4.0f && liveDistM >= 20.0) {
                     int etaSec = Math.max(1, (int) Math.round(liveDistM / speedMs));
                     subBuf.append(" \u00B7 ~").append(etaSec).append(" s");
@@ -5208,13 +5216,13 @@ final class MobileCameraOverlay {
 
             int btnBg = dark ? 0xFF2D2F33 : 0xFFF1F3F4;
             int btnFg = dark ? 0xFFE3E3E3 : 0xFF1F1F1F;
-            row.addView(makeBtn(ctx, d, "Restart", btnBg, btnFg, 1.0f, DebugNavActionListener.ACT_RESTART));
+            row.addView(makeBtn(ctx, d, I18n.tr("Restart", "Neu"), btnBg, btnFg, 1.0f, DebugNavActionListener.ACT_RESTART));
             pauseBtn = makeBtn(ctx, d, "Pause", btnBg, btnFg, 1.0f, DebugNavActionListener.ACT_PAUSE);
             row.addView(pauseBtn);
-            row.addView(makeBtn(ctx, d, "Trap", btnBg, btnFg, 0.9f, DebugNavActionListener.ACT_SCENARIO));
+            row.addView(makeBtn(ctx, d, I18n.tr("Trap", "Blitzer"), btnBg, btnFg, 0.9f, DebugNavActionListener.ACT_SCENARIO));
             row.addView(makeBtn(ctx, d, "-20", btnBg, btnFg, 0.8f, DebugNavActionListener.ACT_SLOWER));
             row.addView(makeBtn(ctx, d, "+20", btnBg, btnFg, 0.8f, DebugNavActionListener.ACT_FASTER));
-            row.addView(makeBtn(ctx, d, "Exit", 0xFFD93025, 0xFFFFFFFF, 1.15f, DebugNavActionListener.ACT_EXIT));
+            row.addView(makeBtn(ctx, d, I18n.tr("Exit", "Ende"), 0xFFD93025, 0xFFFFFFFF, 1.15f, DebugNavActionListener.ACT_EXIT));
 
             addView(row, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             syncLabel();
@@ -5275,12 +5283,12 @@ final class MobileCameraOverlay {
 
     private static String shortKindTitle(int kind) {
         switch (kind) {
-            case MobileSpeedCameras.KIND_TRAILER: return "Enforcement trailer";
-            case MobileSpeedCameras.KIND_MOBILE_REDLIGHT: return "Red-light camera";
-            case MobileSpeedCameras.KIND_MOBILE_DISTANCE: return "Distance trap";
-            case MobileSpeedCameras.KIND_POLICE: return "Police report";
-            case MobileSpeedCameras.KIND_FIXED_SPEED: return "Fixed / section cam";
-            default: return "Mobile speed trap";
+            case MobileSpeedCameras.KIND_TRAILER: return I18n.tr("Enforcement trailer", "Blitzeranh\u00E4nger");
+            case MobileSpeedCameras.KIND_MOBILE_REDLIGHT: return I18n.tr("Red-light camera", "Ampelblitzer");
+            case MobileSpeedCameras.KIND_MOBILE_DISTANCE: return I18n.tr("Distance trap", "Abstandsblitzer");
+            case MobileSpeedCameras.KIND_POLICE: return I18n.tr("Police report", "Polizeikontrolle");
+            case MobileSpeedCameras.KIND_FIXED_SPEED: return I18n.tr("Fixed / section cam", "Fester / Streckenblitzer");
+            default: return I18n.tr("Mobile speed trap", "Mobiler Blitzer");
         }
     }
 

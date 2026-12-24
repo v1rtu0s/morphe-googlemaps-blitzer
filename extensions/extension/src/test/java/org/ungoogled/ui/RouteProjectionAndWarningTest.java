@@ -24,6 +24,7 @@ final class RouteProjectionAndWarningTest {
         testIconSetsDistinctAndNoRoadClosedGlyph();
         testBrowseKeepsAllLoadedPinsVisible();
         testPlaceSheetCoordinateResolution();
+        testGermanLocalization();
     }
 
     private static void testStrictRouteProjectionAndCornerOvershootRejection() {
@@ -314,5 +315,71 @@ final class RouteProjectionAndWarningTest {
         TestHarness.assertNotNull(unicodeMinus, "Unicode minus decimal coordinates must parse");
         TestHarness.assertTrue(unicodeMinus[0] < -33.86 && unicodeMinus[1] > 151.20,
                 "Unicode minus must preserve negative sign");
+    }
+
+    private static void testGermanLocalization() {
+        TestHarness.resetAllState();
+        TestHarness.TestAppContext app = TestHarness.ensureApp();
+        MobileSpeedCameras.ON = true;
+
+        I18n.setMode(app, I18n.LANG_DE);
+        TestHarness.assertTrue(I18n.isGerman(), "LANG_DE must enable German");
+        TestHarness.assertEquals("Abbrechen", I18n.cancel(), "cancel in German");
+        TestHarness.assertEquals("Speichern", I18n.save(), "save in German");
+        TestHarness.assertEquals("Schlie\u00DFen", I18n.close(), "close in German");
+
+        MobileSpeedCameras.MobileCamera fixed = TestHarness.makeCam(
+                "blz:de_fixed", 52.52000, 13.40500,
+                MobileSpeedCameras.KIND_FIXED_SPEED, "50 km/h", 50, "Alexanderplatz", 4);
+        MobileSpeedCameras.MobileCamera mobile = TestHarness.makeCam(
+                "blz:de_mobile", 52.52500, 13.41000,
+                MobileSpeedCameras.KIND_MOBILE_SPEED, "30 km/h", 30, "Torstra\u00DFe", 3);
+        BlitzerApiClient.cached = Arrays.asList(fixed, mobile);
+
+        String labelDe = MobileSpeedCameras.label(fixed);
+        TestHarness.assertContains(labelDe, "Fester Blitzer", "German fixed camera label");
+        TestHarness.assertContains(labelDe, "best\u00E4tigt", "German confirm count label");
+        String subtitleDe = MobileSpeedCameras.subtitle(fixed, System.currentTimeMillis());
+        TestHarness.assertContains(subtitleDe, "Best\u00E4tigungen", "German confirm count subtitle");
+        TestHarness.assertContains(subtitleDe, "vor ", "German relative age subtitle");
+        BlitzerApiClient.fetchedAtElapsed = SystemClock.elapsedRealtime();
+        String statusDe = MobileSpeedCameras.status();
+        TestHarness.assertContains(statusDe, "1 aktiver Blitzer", "German active trap status");
+        TestHarness.assertContains(statusDe, "Aktualisiert", "German updated status");
+        String[] slotsDe = MobileSpeedCameras.iconSlotLabels();
+        TestHarness.assertContains(slotsDe[MobileSpeedCameras.ICON_SLOT_FIXED], "Fester Blitzer",
+                "German icon slot label");
+        TestHarness.assertEquals("Klassischer Doppelton", Chime.mobileSoundLabels()[0],
+                "German mobile sound label");
+
+        SpeedCameras.Camera osmCam = new SpeedCameras.Camera(1L, 52.52, 13.40, SpeedCameras.SPEED, "50 km/h");
+        TestHarness.assertContains(SpeedCameras.label(osmCam), "Blitzer",
+                "German OSM speed camera label");
+
+        WazeAlerts.ON = false;
+        TestHarness.assertEquals("Aus", WazeAlerts.status(), "German WazeAlerts off status");
+        TestHarness.assertEquals("gerade eben", WazeAlerts.ago(2_000L),
+                "German WazeAlerts ago() just now");
+        TestHarness.assertEquals("vor 2 Minuten", WazeAlerts.ago(120_000L),
+                "German WazeAlerts ago() minutes");
+
+        String resolvedDe = MobileSpeedCameras.resolvePlaceName("52\u00B031'12,0\"\u00A0N\u00A013\u00B024'18,0\"\u00A0O");
+        TestHarness.assertContains(resolvedDe, "Fester Blitzer",
+                "German DMS coordinate must resolve to German trap title");
+
+        // Switching back to English must restore English labels without stale caches.
+        I18n.setMode(app, I18n.LANG_EN);
+        TestHarness.assertFalse(I18n.isGerman(), "LANG_EN must disable German");
+        TestHarness.assertEquals("Cancel", I18n.cancel(), "cancel in English");
+        TestHarness.assertContains(MobileSpeedCameras.label(fixed), "Fixed speed camera",
+                "English fixed camera label after switch");
+        TestHarness.assertContains(MobileSpeedCameras.status(), "1 active trap",
+                "English active trap status after switch");
+        TestHarness.assertContains(SpeedCameras.label(osmCam), "Speed camera",
+                "English OSM speed camera label after switch");
+        TestHarness.assertEquals("just now", WazeAlerts.ago(2_000L),
+                "English WazeAlerts ago() after switch");
+        TestHarness.assertEquals("2 minutes ago", WazeAlerts.ago(120_000L),
+                "English WazeAlerts ago() minutes after switch");
     }
 }

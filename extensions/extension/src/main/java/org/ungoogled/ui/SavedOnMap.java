@@ -491,8 +491,8 @@ public final class SavedOnMap {
         SavedStore.load(c);
         Set<String> drawn = new HashSet<>();
         synchronized (SavedStore.class) {
-            if (SavedStore.home != null) add(out, drawn, SavedStore.home, "Home", HOME, null, null, null, false);
-            if (SavedStore.work != null) add(out, drawn, SavedStore.work, "Work", WORK, null, null, null, false);
+            if (SavedStore.home != null) add(out, drawn, SavedStore.home, I18n.tr("Home", "Zuhause"), HOME, null, null, null, false);
+            if (SavedStore.work != null) add(out, drawn, SavedStore.work, I18n.tr("Work", "Arbeit"), WORK, null, null, null, false);
             for (Map.Entry<String, SavedStore.Place> e : SavedStore.labels.entrySet()) {
                 add(out, drawn, e.getValue(), e.getKey(), LABEL, null, null, null, false);
             }
@@ -504,7 +504,7 @@ public final class SavedOnMap {
                 else if (SavedStore.WANT_TO_GO.equals(list)) add(out, drawn, p, p.name, NONE, list, "WANT_TO_GO", name, false);
                 else if (SavedStore.TRAVEL.equals(list)) add(out, drawn, p, p.name, NONE, list, "TRAVEL_PLANS", name, false);
                 else if (SavedStore.STARRED.equals(list)) add(out, drawn, p, p.name, NONE, null, null, null, true);
-                else if (list.isEmpty()) add(out, drawn, p, p.name, NONE, "saved", "JUST_SAVE", "Saved", false);
+                else if (list.isEmpty()) add(out, drawn, p, p.name, NONE, "saved", "JUST_SAVE", I18n.tr("Saved", "Gespeichert"), false);
                 else add(out, drawn, p, p.name, NONE, list, "CUSTOM", name, false);
             }
         }

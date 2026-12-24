@@ -81,6 +81,16 @@ public final class SpeedCameras {
             "About 175 km",
     };
 
+    static String[] areaLabels() {
+        if (!I18n.isGerman()) return AREA_LABELS;
+        return new String[] {
+                "Etwa 25 km (aktuelles Quadrat)",
+                "Etwa 75 km (inkl. Nachbarquadrate)",
+                "Etwa 125 km",
+                "Etwa 175 km",
+        };
+    }
+
     static final int SPEED = 0, RED_LIGHT = 1, AVERAGE = 2, STOP = 3, PLATE = 4;
 
     /** Speed cameras: alerts and downloads; their pins on the map. */
@@ -479,7 +489,7 @@ public final class SpeedCameras {
         android.util.Log.i("UA", "camera ahead: " + label(best) + ", " + Math.round(bestDistance) + " m");
         Chime.camera();
         Context c = Shapes.appContext();
-        if (c != null) Toast.makeText(c, emoji(best.kind) + " " + label(best) + " ahead", Toast.LENGTH_LONG).show();
+        if (c != null) Toast.makeText(c, emoji(best.kind) + " " + label(best) + I18n.tr(" ahead", " voraus"), Toast.LENGTH_LONG).show();
     }
 
     /** The cameras around [lat],[lng] that may alert: speed cameras when on, plate readers when their alert is. */
@@ -494,23 +504,32 @@ public final class SpeedCameras {
     static String label(Camera c) {
         if (c.kind == PLATE) {
             String maker = c.limit == null ? "" : c.limit.trim();
-            if (maker.toLowerCase(Locale.ROOT).startsWith("flock")) return "Flock camera";
+            if (maker.toLowerCase(Locale.ROOT).startsWith("flock")) return I18n.tr("Flock camera", "Flock-Kamera");
             boolean known = !maker.isEmpty() && !maker.equalsIgnoreCase("unknown");
-            return known ? "License plate reader · " + maker : "License plate reader";
+            return known ? I18n.tr("License plate reader · ", "Kennzeichenleser · ") + maker
+                    : I18n.tr("License plate reader", "Kennzeichenleser");
         }
         String what;
         switch (c.kind) {
-            case RED_LIGHT: what = "Red light camera"; break;
-            case AVERAGE: what = "Average speed camera"; break;
-            case STOP: what = "Stop sign camera"; break;
-            default: what = "Speed camera";
+            case RED_LIGHT: what = I18n.tr("Red light camera", "Ampelblitzer"); break;
+            case AVERAGE: what = I18n.tr("Average speed camera", "Streckenblitzer"); break;
+            case STOP: what = I18n.tr("Stop sign camera", "Stoppschild-Blitzer"); break;
+            default: what = I18n.tr("Speed camera", "Blitzer");
         }
         return c.limit == null || c.limit.isEmpty() ? what : what + " · " + c.limit;
     }
 
     /** The name of a kind's list on the map. */
     private static String listName(int kind) {
-        if (kind == PLATE) return "Flock cameras";
+        if (kind == PLATE) return I18n.tr("Flock cameras", "Flock-Kameras");
+        if (I18n.isGerman()) {
+            switch (kind) {
+                case RED_LIGHT: return "Ampelblitzer";
+                case AVERAGE: return "Streckenblitzer";
+                case STOP: return "Stoppschild-Blitzer";
+                default: return "Blitzer";
+            }
+        }
         return label(new Camera(0, 0, 0, kind, null)) + "s";
     }
 
@@ -546,10 +565,10 @@ public final class SpeedCameras {
         if (size == MobileSpeedCameras.MARKER_SIZE_COMPACT) {
             if (!speedNum.isEmpty()) return speedNum;
             switch (cam.kind) {
-                case RED_LIGHT: return "Red light";
-                case STOP: return "Stop cam";
+                case RED_LIGHT: return I18n.tr("Red light", "Ampel");
+                case STOP: return I18n.tr("Stop cam", "Stopp");
                 case PLATE: return "Flock";
-                default: return "Fixed cam";
+                default: return I18n.tr("Fixed cam", "Fest");
             }
         }
         if (size == MobileSpeedCameras.MARKER_SIZE_LARGE) {
@@ -557,9 +576,11 @@ public final class SpeedCameras {
         }
         // Standard: speed limit front-and-center
         if (cam.kind == PLATE) return "Flock";
-        if (cam.kind == RED_LIGHT) return !speedNum.isEmpty() ? (speedNum + " · Red light") : "Red light";
-        if (cam.kind == STOP) return "Stop cam";
-        return (cam.limit != null && !cam.limit.isEmpty()) ? cam.limit : "Fixed cam";
+        if (cam.kind == RED_LIGHT) return !speedNum.isEmpty()
+                ? (speedNum + I18n.tr(" · Red light", " · Ampel"))
+                : I18n.tr("Red light", "Ampel");
+        if (cam.kind == STOP) return I18n.tr("Stop cam", "Stopp");
+        return (cam.limit != null && !cam.limit.isEmpty()) ? cam.limit : I18n.tr("Fixed cam", "Fest");
     }
 
     // ---- the map -----------------------------------------------------------------------
@@ -863,26 +884,32 @@ public final class SpeedCameras {
     /** One line on speed cameras ([plates] false) or Flock cameras: how many, or what they wait for. */
     static String status(boolean plates) {
         Layer layer = plates ? FLOCKS : CAMERAS;
-        if (!layer.on()) return "Off";
+        if (!layer.on()) return I18n.off();
         Location l = last;
-        if (l == null) return "Waiting for your location";
+        if (l == null) return I18n.tr("Waiting for your location", "Warte auf Standort");
         long center = tile(l.getLatitude(), l.getLongitude()), ty = center >>> 32, tx = center & 0xffffffffL;
         int ring = RING, missing = 0;
         for (long y = ty - ring; y <= ty + ring; y++) {
             for (long x = tx - ring; x <= tx + ring; x++) if (!layer.fresh.contains(y << 32 | x)) missing++;
         }
         int n = near(layer, l.getLatitude(), l.getLongitude(), ring).size();
-        String count = n == 1 ? "1 camera" : n + " cameras";
+        String count = I18n.isGerman()
+                ? (n == 1 ? "1 Kamera" : n + " Kameras")
+                : (n == 1 ? "1 camera" : n + " cameras");
         String asking = layer.asking;
-        if (asking != null) return count + " so far, downloading from " + asking;
-        if (missing == 0) return count + " around you";
+        if (asking != null) return count + I18n.tr(" so far, downloading from ", " bisher, lade von ") + asking;
+        if (missing == 0) return count + I18n.tr(" around you", " in der N\u00E4he");
         long wait = layer.retryAt - System.currentTimeMillis();
         if (wait > 0) {
             long s = (wait + 999) / 1000;
-            String in = s < 60 ? s + " seconds" : (s + 59) / 60 + " minutes";
-            return count + " so far. The server did not answer; trying again in " + in + ", or tap to try now";
+            String in = s < 60
+                    ? s + I18n.tr(" seconds", " Sekunden")
+                    : (s + 59) / 60 + I18n.tr(" minutes", " Minuten");
+            return I18n.isGerman()
+                    ? count + " bisher. Server antwortet nicht; erneuter Versuch in " + in + " (tippen zum Sofortversuch)"
+                    : count + " so far. The server did not answer; trying again in " + in + ", or tap to try now";
         }
-        return count + " so far, downloading";
+        return count + I18n.tr(" so far, downloading", " bisher, lade herunter");
     }
 
     /**

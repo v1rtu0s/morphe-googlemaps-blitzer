@@ -62,6 +62,7 @@ final class TestHarness {
         AudioTrack.resetTestStats();
         AudioManager.resetTestStats();
         Toast.resetTestStats();
+        I18n.resetForTest();
 
         BlitzerApiClient.BLITZER_BASE = "https://www.blitzer.de";
         BlitzerApiClient.OVERPASS_SERVERS = PROD_OVERPASS_SERVERS.clone();

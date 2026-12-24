@@ -376,7 +376,7 @@ final class BlitzerApiClient {
                 blitzerRestUntilMs = System.currentTimeMillis() + REST_ERR_MS;
             }
         } catch (SocketTimeoutException ste) {
-            lastError = "Timeout";
+            lastError = I18n.tr("Timeout", "Zeit\u00FCberschreitung");
         } catch (Throwable t) {
             lastError = t.getClass().getSimpleName();
         }
@@ -1024,13 +1024,13 @@ final class BlitzerApiClient {
                 return clean.length() > 90 ? clean.substring(0, 87) + "..." : clean;
             }
         }
-        if (typeNum == 112) return "Section Control";
-        if (typeNum == 114) return "Tunnel camera";
+        if (typeNum == 112) return I18n.tr("Section Control", "Streckenkontrolle");
+        if (typeNum == 114) return I18n.tr("Tunnel camera", "Tunnelblitzer");
         if (infoObj != null) {
             String lenKm = optStr(infoObj, "length_km");
-            if (!lenKm.isEmpty() && !"0".equals(lenKm)) return lenKm + " km section";
+            if (!lenKm.isEmpty() && !"0".equals(lenKm)) return lenKm + I18n.tr(" km section", " km Abschnitt");
             String c180 = optStr(infoObj, "count_180d");
-            if (!c180.isEmpty() && !"0".equals(c180)) return c180 + "x in 180d";
+            if (!c180.isEmpty() && !"0".equals(c180)) return c180 + I18n.tr("x in 180d", "x in 180 T.");
         }
         return "";
     }
