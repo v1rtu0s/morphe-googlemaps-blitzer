@@ -72,7 +72,7 @@ final class TransitAndNavLifecycleTest {
         MobileSpeedCameras.evaluateNavigationWarning(loc, 12.0f, 0f);
         TestHarness.assertNull(MobileSpeedCameras.activeWarnCam, "Transit must suppress activeWarnCam");
         TestHarness.assertEquals(0, AudioTrack.getTestPlayCount(), "Transit must suppress chimes");
-        TestHarness.assertEquals(0, MobileSpeedCameras.navVisibleRoadMarkers(10, false).size(),
+        TestHarness.assertEquals(0, MobileSpeedCameras.navVisibleRoadMarkers(10).size(),
                 "Transit must suppress nav road markers");
 
         // Still verify SavedOnMap.visible(gen, false) continues returning true (never disables generator!)

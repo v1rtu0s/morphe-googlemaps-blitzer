@@ -210,14 +210,15 @@ public final class WazeAlerts {
         if (ON == registered) return;
         try {
             if (ON) {
+                BroadcastReceiver r = getReceiver();
                 IntentFilter f = new IntentFilter(ACTION);
-                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(RECEIVER, f, Context.RECEIVER_EXPORTED);
-                else app.registerReceiver(RECEIVER, f);
+                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_EXPORTED);
+                else app.registerReceiver(r, f);
                 host = app;
                 registered = true;
                 ask();
             } else {
-                if (host != null) host.unregisterReceiver(RECEIVER);
+                if (host != null && receiverInstance != null) host.unregisterReceiver(receiverInstance);
                 host = null;
                 receivedAt = 0;
                 clear("switched off");
@@ -228,16 +229,22 @@ public final class WazeAlerts {
         }
     }
 
-    private static final BroadcastReceiver RECEIVER = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context c, Intent in) {
-            try {
-                received(in);
-            } catch (Throwable t) {
-                android.util.Log.w("UA", "waze alerts", t);
-            }
+    private static BroadcastReceiver receiverInstance;
+    private static BroadcastReceiver getReceiver() {
+        if (receiverInstance == null) {
+            receiverInstance = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent in) {
+                    try {
+                        received(in);
+                    } catch (Throwable t) {
+                        android.util.Log.w("UA", "waze alerts", t);
+                    }
+                }
+            };
         }
-    };
+        return receiverInstance;
+    }
 
     /** Main thread: the whole list Waze is tracking now, in place of the last one. */
     private static void received(Intent in) {
@@ -427,6 +434,34 @@ public final class WazeAlerts {
     /** Waze's own title ("Police reported ahead"), else the kind. */
     static String label(Alert a) {
         return a.title.isEmpty() ? KIND_NAMES[a.kind] : a.title;
+    }
+
+    /**
+     * Resolves an active Waze alert near (lat, lng) for Place Sheet display.
+     * Returns {title, subtitle} or null.
+     */
+    static String[] findNearestAlertText(double lat, double lng, double maxDistMeters) {
+        if (!ON || !MAP || Double.isNaN(lat) || Double.isNaN(lng)) return null;
+        List<Alert> snap = activeAlertsSnapshot();
+        if (snap.isEmpty()) return null;
+        Alert best = null;
+        double bestDist = maxDistMeters;
+        for (int i = 0; i < snap.size(); i++) {
+            Alert a = snap.get(i);
+            if ((KINDS & (1 << a.kind)) == 0) continue;
+            double d = MobileSpeedCameras.distMeters(lat, lng, a.lat, a.lng);
+            if (d <= bestDist) {
+                bestDist = d;
+                best = a;
+            }
+        }
+        if (best == null) return null;
+        String base = label(best);
+        String title = base.toLowerCase(java.util.Locale.ROOT).contains("waze") ? base : (base + " · Waze");
+        String sub = (best.description != null && !best.description.isEmpty())
+                ? best.description
+                : "Waze community report";
+        return new String[]{title, sub};
     }
 
     // ---- the map -----------------------------------------------------------------------

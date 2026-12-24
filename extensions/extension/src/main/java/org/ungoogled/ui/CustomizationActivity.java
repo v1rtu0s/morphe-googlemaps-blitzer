@@ -967,12 +967,13 @@ public final class CustomizationActivity extends Activity {
         row.addView(field, new LinearLayout.LayoutParams(Math.round(64 * dp), -2));
 
         String[] suggestions = {
-                "\u25CF", "\u25B2", "\u25C6", "\u25A0", "\u2605", "\u26A0\uFE0F", "\u2757", "\u26A1",
-                "\uD83D\uDD34", "\uD83D\uDFE0", "\uD83D\uDFE1", "\uD83D\uDFE2", "\uD83D\uDD35", "\uD83D\uDFE3",
-                "\u26AB", "\u26AA", "\uD83D\uDD36", "\uD83D\uDD37", "\uD83D\uDD3A", "\uD83D\uDFE7",
-                "\uD83D\uDEA6", "\uD83D\uDEA5", "\uD83D\uDEA8", "\uD83D\uDCF7", "\uD83D\uDCF8", "\uD83C\uDFA5",
-                "\uD83C\uDFAF", "\uD83D\uDC41\uFE0F", "\uD83D\uDCE1", "\u23F1\uFE0F", "\u2194\uFE0F",
-                "\uD83D\uDE90", "\uD83D\uDE9A", "\uD83D\uDE93", "\uD83D\uDC6E", "\uD83D\uDEE1\uFE0F", "\uD83D\uDED1",
+                "\u26A1", "\uD83D\uDCF8", "\uD83C\uDFA5", "\uD83D\uDCF9", "\uD83D\uDD2D",
+                "\uD83D\uDEA6", "\uD83D\uDEA5", "\uD83D\uDEA8", "\uD83D\uDE90", "\uD83D\uDE9A", "\uD83D\uDCE6",
+                "\uD83D\uDCCF", "\u23F1\uFE0F", "\u23F3", "\u2194\uFE0F",
+                "\uD83D\uDE93", "\uD83D\uDC6E", "\uD83D\uDEE1\uFE0F",
+                "\uD83D\uDCE1", "\uD83D\uDD0D", "\uD83D\uDD0E", "\uD83D\uDC41\uFE0F",
+                "\uD83D\uDD3A", "\uD83D\uDD36", "\uD83D\uDD37", "\u2757", "\u26A0\uFE0F", "\u270B",
+                "\uD83D\uDFE0", "\uD83D\uDFE1", "\uD83D\uDFE2", "\uD83D\uDD35", "\uD83D\uDFE3", "\uD83D\uDFE7",
         };
         android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);

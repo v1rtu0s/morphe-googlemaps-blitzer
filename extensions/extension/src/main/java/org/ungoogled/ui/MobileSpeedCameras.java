@@ -108,10 +108,10 @@ public final class MobileSpeedCameras {
     public static final int ICON_STYLE_MINIMAL = 3;
 
     public static final String[] ICON_STYLE_LABELS = {
-            "Distinct symbols (recommended) · \uD83D\uDEA8 \uD83D\uDE90 \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83D\uDCF7",
-            "High-contrast beacons · \u26A1 \uD83D\uDD36 \uD83D\uDEA6 \uD83D\uDCCF \uD83D\uDE93 \uD83D\uDCF8",
-            "Color markers · \uD83D\uDD34 \uD83D\uDFE7 \uD83D\uDEA6 \uD83D\uDFE1 \uD83D\uDD35 \uD83C\uDFA5",
-            "Compact shapes · \u2757 \u26A0\uFE0F \uD83D\uDEA5 \u2194\uFE0F \uD83D\uDEE1\uFE0F \uD83C\uDFAF",
+            "Tactical symbols (recommended) · \u26A1 \uD83D\uDE90 \uD83D\uDEA6 \uD83D\uDCCF \uD83D\uDE93 \uD83D\uDCF8",
+            "Signal beacons · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83C\uDFA5",
+            "Geometric tags · \uD83D\uDD3A \uD83D\uDD36 \uD83D\uDEA6 \u2194\uFE0F \uD83D\uDD37 \uD83D\uDCF9",
+            "Compact clarity · \u2757 \uD83D\uDCE6 \uD83D\uDEA5 \u23F3 \uD83D\uDEE1\uFE0F \uD83D\uDD2D",
     };
 
     /** Per-category icon slots shared with fixed cameras and Flock plate readers. */
@@ -407,7 +407,7 @@ public final class MobileSpeedCameras {
     private static long watcherAnchorElapsed = 0L;
     private static long lastNearTrapCheckElapsed = 0L;
     private static volatile boolean sigMotionArmed = false;
-    private static final SignificantMotionListener SIG_MOTION = new SignificantMotionListener();
+    private static SignificantMotionListener sigMotionListener;
     private static final WatcherWakeRunnable WATCHER_WAKE_RUNNABLE = new WatcherWakeRunnable();
     private static int resumed;
 
@@ -464,9 +464,26 @@ public final class MobileSpeedCameras {
     private static volatile MobileCamera debugPrimaryCam = null;
     private static volatile MobileCamera debugSecondaryCam = null;
 
+    static final class PlaceTrapMatch {
+        final String title;
+        final String subtitle;
+        final MobileCamera cam;
+        final double lat;
+        final double lng;
+
+        PlaceTrapMatch(String title, String subtitle, MobileCamera cam, double lat, double lng) {
+            this.title = title;
+            this.subtitle = subtitle;
+            this.cam = cam;
+            this.lat = lat;
+            this.lng = lng;
+        }
+    }
+
     // Place Sheet ($placeType / PlacemarkPlaceSummaryViewModel / PlaceSheetHeader) resolution state
     private static volatile WeakReference<Object> lastPlaceObjRef = new WeakReference<>(null);
     private static volatile MobileCamera lastPlaceCam = null;
+    private static volatile PlaceTrapMatch lastPlaceMatch = null;
     private static volatile long lastPlaceLookupElapsed = 0L;
     private static Method placePosGetter;
     private static Method placeFidGetter;
@@ -479,14 +496,20 @@ public final class MobileSpeedCameras {
         return "";
     }
 
+    static boolean isPlaceSheetResolutionEnabled() {
+        return ON
+                || (Shapes.speedCamerasPatched() && (SpeedCameras.ON || SpeedCameras.FLOCK))
+                || (Shapes.wazeAlertsPatched() && WazeAlerts.ON);
+    }
+
     /**
      * Called from SaveButtonIconFingerprint stateClass.<init> when a Place Sheet is opened on the map.
      */
     public static void onPlaceSheetShown(Object place) {
-        if (!ON || place == null) return;
+        if (!isPlaceSheetResolutionEnabled() || place == null) return;
         try {
-            MobileCamera cam = matchCameraForPlaceObject(place);
-            if (cam != null) {
+            PlaceTrapMatch matched = matchTrapForPlaceObject(place);
+            if (matched != null) {
                 MobileCameraOverlay.onPlaceSheetUpdated();
             }
         } catch (Throwable ignored) {}
@@ -496,54 +519,57 @@ public final class MobileSpeedCameras {
      * Called at entry of $placeType getters, PlacemarkPlaceSummaryViewModel, and PlaceSheetHeader methods.
      */
     public static void onPlaceRead(Object place) {
-        if (!ON || place == null) return;
+        if (!isPlaceSheetResolutionEnabled() || place == null) return;
         try {
             Object prev = lastPlaceObjRef.get();
-            if (prev == place && (SystemClock.elapsedRealtime() - lastPlaceLookupElapsed) < 4_000L) {
+            if (prev == place && lastPlaceMatch != null
+                    && (SystemClock.elapsedRealtime() - lastPlaceLookupElapsed) < 4_000L) {
                 return;
             }
-            matchCameraForPlaceObject(place);
+            matchTrapForPlaceObject(place);
         } catch (Throwable ignored) {}
     }
 
     /**
-     * Called at RETURN_OBJECT of $placeType->nameGetter()Ljava/lang/String;.
-     * Replaces raw DMS/decimal coordinates or dropped-pin names with the exact camera type,
+     * Called at RETURN_OBJECT of $placeType display-name getters.
+     * Replaces raw DMS/decimal coordinates or dropped-pin names with the exact trap type,
      * speed limit, and confirmation count.
      */
     public static String resolvePlaceName(String original) {
-        if (!ON) return original;
+        if (!isPlaceSheetResolutionEnabled()) return original;
         try {
             if (original != null && !original.isEmpty()) {
-                MobileCamera byCoord = matchCameraForCoordinateText(original);
+                PlaceTrapMatch byCoord = matchTrapForCoordinateText(original);
                 if (byCoord != null) {
-                    lastPlaceCam = byCoord;
+                    lastPlaceMatch = byCoord;
+                    lastPlaceCam = byCoord.cam;
                     lastPlaceLookupElapsed = SystemClock.elapsedRealtime();
-                    return label(byCoord);
+                    return byCoord.title;
                 }
             }
-            MobileCamera active = activePlaceSheetCamera();
+            PlaceTrapMatch active = activePlaceSheetMatch();
             if (active != null && (original == null || original.trim().isEmpty()
                     || isCoordinateOrGenericPinTitle(original)
-                    || isShortNativePinTitle(original, active))) {
-                return label(active);
+                    || isShortNativePinTitle(original, active.cam))) {
+                return active.title;
             }
         } catch (Throwable ignored) {}
         return original;
     }
 
     private static boolean isShortNativePinTitle(String original, MobileCamera cam) {
-        if (original == null || cam == null) return false;
+        if (original == null) return false;
         String t = original.trim();
         if (t.isEmpty()) return true;
         if (t.length() <= 34) {
-            if (!cam.vmax.isEmpty() && (t.startsWith(cam.vmax) || t.equals(cam.badgeGlyph))) return true;
-            if (t.startsWith("\uD83D\uDEA8") || t.startsWith("\u26A0")) return true;
+            if (cam != null && !cam.vmax.isEmpty() && (t.startsWith(cam.vmax) || t.equals(cam.badgeGlyph))) return true;
+            if (t.startsWith("\uD83D\uDEA8") || t.startsWith("\u26A0") || t.startsWith("\u26A1")
+                    || t.startsWith("\uD83D\uDCF8")) return true;
             String low = t.toLowerCase(Locale.ROOT);
-            if (low.contains("km/h") || low.contains("mobile") || low.contains("fixed")
+            if (low.contains("km/h") || low.contains("mph") || low.contains("mobile") || low.contains("fixed")
                     || low.contains("trailer") || low.contains("red light") || low.contains("distance")
                     || low.contains("police") || low.contains("on route") || low.contains("blitzer")
-                    || low.endsWith("cam")) {
+                    || "flock".equals(low) || "stop cam".equals(low) || low.endsWith("cam")) {
                 return true;
             }
         }
@@ -555,17 +581,18 @@ public final class MobileSpeedCameras {
      * Supplies the street, confirmation count, and report age when the Place Sheet category is coordinates or generic pin text.
      */
     public static String resolvePlaceCategory(String original) {
-        if (!ON || original == null || original.isEmpty()) return original;
+        if (!isPlaceSheetResolutionEnabled() || original == null || original.isEmpty()) return original;
         try {
-            MobileCamera byCoord = matchCameraForCoordinateText(original);
+            PlaceTrapMatch byCoord = matchTrapForCoordinateText(original);
             if (byCoord != null) {
-                lastPlaceCam = byCoord;
+                lastPlaceMatch = byCoord;
+                lastPlaceCam = byCoord.cam;
                 lastPlaceLookupElapsed = SystemClock.elapsedRealtime();
-                return subtitle(byCoord, System.currentTimeMillis());
+                return byCoord.subtitle;
             }
-            MobileCamera active = activePlaceSheetCamera();
+            PlaceTrapMatch active = activePlaceSheetMatch();
             if (active != null && isCoordinateOrGenericPinTitle(original)) {
-                return subtitle(active, System.currentTimeMillis());
+                return active.subtitle;
             }
         } catch (Throwable ignored) {}
         return original;
@@ -575,26 +602,41 @@ public final class MobileSpeedCameras {
      * Kept for ABI compatibility with patch bytecode helpers.
      */
     public static String resolvePlaceString(String original) {
-        if (!ON || original == null || original.isEmpty()) return original;
+        if (!isPlaceSheetResolutionEnabled() || original == null || original.isEmpty()) return original;
         try {
-            MobileCamera byCoord = matchCameraForCoordinateText(original);
+            PlaceTrapMatch byCoord = matchTrapForCoordinateText(original);
             if (byCoord != null) {
-                lastPlaceCam = byCoord;
+                lastPlaceMatch = byCoord;
+                lastPlaceCam = byCoord.cam;
                 lastPlaceLookupElapsed = SystemClock.elapsedRealtime();
-                return label(byCoord);
+                return byCoord.title;
             }
-            MobileCamera active = activePlaceSheetCamera();
+            PlaceTrapMatch active = activePlaceSheetMatch();
             if (active != null && isCoordinateOrGenericPinTitle(original)) {
-                return label(active);
+                return active.title;
             }
         } catch (Throwable ignored) {}
         return original;
     }
 
     static MobileCamera activePlaceSheetCamera() {
+        PlaceTrapMatch m = activePlaceSheetMatch();
+        if (m != null && m.cam != null) return m.cam;
         MobileCamera cam = lastPlaceCam;
         if (cam != null && (SystemClock.elapsedRealtime() - lastPlaceLookupElapsed) <= 15_000L) {
             return cam;
+        }
+        return null;
+    }
+
+    static PlaceTrapMatch activePlaceSheetMatch() {
+        PlaceTrapMatch m = lastPlaceMatch;
+        if (m != null && (SystemClock.elapsedRealtime() - lastPlaceLookupElapsed) <= 15_000L) {
+            return m;
+        }
+        MobileCamera cam = lastPlaceCam;
+        if (cam != null && (SystemClock.elapsedRealtime() - lastPlaceLookupElapsed) <= 15_000L) {
+            return new PlaceTrapMatch(label(cam), subtitle(cam, System.currentTimeMillis()), cam, cam.lat, cam.lng);
         }
         return null;
     }
@@ -630,7 +672,7 @@ public final class MobileSpeedCameras {
         placeMethodsBound = true;
     }
 
-    private static MobileCamera matchCameraForPlaceObject(Object place) {
+    private static PlaceTrapMatch matchTrapForPlaceObject(Object place) {
         if (place == null) return null;
         try {
             Class<?> cls = place.getClass();
@@ -656,15 +698,49 @@ public final class MobileSpeedCameras {
                 } catch (Throwable ignored) {}
             }
 
-            double maxRadiusM = isCoordFeatureId ? 75.0 : 28.0;
-            MobileCamera cam = findNearestCamera(latLng[0], latLng[1], maxRadiusM);
+            double maxRadiusM = isCoordFeatureId ? 115.0 : 55.0;
+            PlaceTrapMatch match = findNearestTrapMatch(latLng[0], latLng[1], maxRadiusM, isCoordFeatureId);
             lastPlaceObjRef = new WeakReference<>(place);
-            lastPlaceCam = cam;
-            lastPlaceLookupElapsed = cam != null ? SystemClock.elapsedRealtime() : 0L;
-            return cam;
+            lastPlaceMatch = match;
+            lastPlaceCam = match != null ? match.cam : null;
+            lastPlaceLookupElapsed = match != null ? SystemClock.elapsedRealtime() : 0L;
+            return match;
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    static PlaceTrapMatch findNearestTrapMatch(double lat, double lng, double maxDistMeters, boolean allowUnfilteredFallback) {
+        if (!isValidNonZeroLatLng(lat, lng)) return null;
+        MobileCamera cam = findNearestCamera(lat, lng, maxDistMeters);
+        if (cam == null && allowUnfilteredFallback && ON) {
+            List<MobileCamera> raw = BlitzerApiClient.cached;
+            double bestD = maxDistMeters;
+            for (int i = 0; i < raw.size(); i++) {
+                MobileCamera c = raw.get(i);
+                double d = distMeters(lat, lng, c.lat, c.lng);
+                if (d <= bestD) {
+                    bestD = d;
+                    cam = c;
+                }
+            }
+        }
+        if (cam != null) {
+            return new PlaceTrapMatch(label(cam), subtitle(cam, System.currentTimeMillis()), cam, cam.lat, cam.lng);
+        }
+        if (Shapes.speedCamerasPatched()) {
+            String[] sc = SpeedCameras.findNearestTrapText(lat, lng, maxDistMeters);
+            if (sc != null && sc.length >= 2) {
+                return new PlaceTrapMatch(sc[0], sc[1], null, lat, lng);
+            }
+        }
+        if (Shapes.wazeAlertsPatched()) {
+            String[] wz = WazeAlerts.findNearestAlertText(lat, lng, maxDistMeters);
+            if (wz != null && wz.length >= 2) {
+                return new PlaceTrapMatch(wz[0], wz[1], null, lat, lng);
+            }
+        }
+        return null;
     }
 
     static MobileCamera findNearestCamera(double lat, double lng, double maxDistMeters) {
@@ -699,23 +775,67 @@ public final class MobileSpeedCameras {
 
     static boolean isCoordinateOrGenericPinTitle(String s) {
         if (s == null) return false;
-        String t = s.trim();
+        String t = normalizeCoordNoise(s).trim();
         if (t.isEmpty()) return false;
         if (parseCoordinatesFromText(t) != null) return true;
-        String low = t.toLowerCase(Locale.ROOT);
+        int nl = t.indexOf('\n');
+        String firstLine = nl > 0 ? t.substring(0, nl).trim() : t;
+        String low = firstLine.toLowerCase(Locale.ROOT);
         return "dropped pin".equals(low)
                 || "gesetzte markierung".equals(low)
                 || "markierung".equals(low)
                 || "selected pin".equals(low)
-                || "repère placé".equals(low)
+                || "selected location".equals(low)
+                || "marked location".equals(low)
+                || "unnamed road".equals(low)
+                || "unbenannte stra\u00DFe".equals(low)
+                || "rep\u00E8re plac\u00E9".equals(low)
                 || "chincheta colocada".equals(low)
                 || "segnaposto inserito".equals(low);
+    }
+
+    static PlaceTrapMatch matchTrapForCoordinateText(String text) {
+        if (text == null || text.isEmpty()) return null;
+        double[] pair = parseCoordinatesFromText(text);
+        if (pair != null) {
+            double v1 = pair[0], v2 = pair[1];
+            double[][] combos = {
+                    {v1, v2}, {v1, -v2}, {-v1, v2}, {-v1, -v2},
+                    {v2, v1}, {v2, -v1}, {-v2, v1}, {-v2, -v1}
+            };
+            PlaceTrapMatch best = null;
+            double bestDist = 115.0;
+            for (int i = 0; i < combos.length; i++) {
+                double la = combos[i][0], lo = combos[i][1];
+                if (!isValidNonZeroLatLng(la, lo)) continue;
+                PlaceTrapMatch cand = findNearestTrapMatch(la, lo, bestDist, true);
+                if (cand != null) {
+                    double d = distMeters(la, lo, cand.lat, cand.lng);
+                    if (d <= bestDist) {
+                        bestDist = d;
+                        best = cand;
+                    }
+                }
+            }
+            if (best != null) return best;
+
+            PlaceTrapMatch active = activePlaceSheetMatch();
+            if (active != null) {
+                for (int i = 0; i < combos.length; i++) {
+                    double la = combos[i][0], lo = combos[i][1];
+                    if (isValidNonZeroLatLng(la, lo) && distMeters(la, lo, active.lat, active.lng) <= 180.0) {
+                        return active;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /**
      * Checks whether [text] is a DMS or decimal coordinate string (or generic "Dropped pin" /
      * "Gesetzte Markierung" while a speed trap Place Sheet is active) and returns the matching
-     * MobileCamera if within 85m.
+     * MobileCamera if within 115m.
      */
     static MobileCamera matchCameraForCoordinateText(String text) {
         if (text == null || text.isEmpty()) return null;
@@ -727,7 +847,7 @@ public final class MobileSpeedCameras {
                     {v2, v1}, {v2, -v1}, {-v2, v1}, {-v2, -v1}
             };
             MobileCamera best = null;
-            double bestDist = 85.0;
+            double bestDist = 115.0;
             for (int i = 0; i < combos.length; i++) {
                 double la = combos[i][0], lo = combos[i][1];
                 if (!isValidNonZeroLatLng(la, lo)) continue;
@@ -743,18 +863,38 @@ public final class MobileSpeedCameras {
             if (best != null) return best;
 
             // If user just tapped a speed trap pin and Google Maps reverse-geocoded/snapped the
-            // coordinate within 160m of that trap, still match it!
+            // coordinate within 180m of that trap, still match it!
             MobileCamera active = activePlaceSheetCamera();
             if (active != null) {
                 for (int i = 0; i < combos.length; i++) {
                     double la = combos[i][0], lo = combos[i][1];
-                    if (isValidNonZeroLatLng(la, lo) && distMeters(la, lo, active.lat, active.lng) <= 160.0) {
+                    if (isValidNonZeroLatLng(la, lo) && distMeters(la, lo, active.lat, active.lng) <= 180.0) {
                         return active;
                     }
                 }
             }
         }
         return null;
+    }
+
+    private static String normalizeCoordNoise(String text) {
+        if (text == null || text.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\u200E' || c == '\u200F' || (c >= '\u202A' && c <= '\u202E')
+                    || (c >= '\u2066' && c <= '\u2069') || c == '\uFEFF') {
+                continue;
+            }
+            if (c == '\u00A0' || c == '\u2007' || c == '\u2009' || c == '\u202F') {
+                sb.append(' ');
+            } else if (c == '\u2212' || c == '\u2013') {
+                sb.append('-');
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /**
@@ -764,9 +904,27 @@ public final class MobileSpeedCameras {
      */
     static double[] parseCoordinatesFromText(String text) {
         if (text == null) return null;
-        String s = text.trim();
+        String norm = normalizeCoordNoise(text).trim();
+        if (norm.isEmpty()) return null;
+
+        int nl = norm.indexOf('\n');
+        if (nl >= 0) {
+            String first = norm.substring(0, nl).trim();
+            double[] r1 = parseCoordinatesFromText(first);
+            if (r1 != null) return r1;
+            String rest = norm.substring(nl + 1).trim();
+            return parseCoordinatesFromText(rest);
+        }
+
+        int sep = norm.indexOf(" \u00B7 ");
+        if (sep < 0) sep = norm.indexOf('\u00B7');
+        if (sep > 6) {
+            norm = norm.substring(0, sep).trim();
+        }
+
+        String s = norm.trim();
         int len = s.length();
-        if (len < 7 || len > 68) return null;
+        if (len < 7 || len > 96) return null;
 
         boolean hasDeg = s.indexOf('\u00B0') >= 0 || s.indexOf('\u02DA') >= 0;
         if (hasDeg) {
@@ -1425,49 +1583,49 @@ public final class MobileSpeedCameras {
 
     static String presetEmojiForSlot(int style, int slot) {
         switch (style) {
-            case ICON_STYLE_ALERT: // High-contrast beacons
+            case ICON_STYLE_ALERT: // Signal beacons
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDD36";  // orange diamond
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
-                    case ICON_SLOT_DISTANCE: return "\uD83D\uDCCF"; // ruler
-                    case ICON_SLOT_POLICE: return "\uD83D\uDE93";   // patrol car
-                    case ICON_SLOT_FIXED: return "\uD83D\uDCF8";    // camera with flash
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDCE1";    // scanner dish
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";     // stop sign
-                    default: return "\u26A1";                       // lightning flash
-                }
-            case ICON_STYLE_CLASSIC: // Color markers
-                switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDFE7";  // orange square
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // traffic light
-                    case ICON_SLOT_DISTANCE: return "\uD83D\uDFE1"; // yellow circle
-                    case ICON_SLOT_POLICE: return "\uD83D\uDD35";   // blue circle
-                    case ICON_SLOT_FIXED: return "\uD83C\uDFA5";    // fixed video camera
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDFE3";    // purple circle
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";     // stop sign
-                    default: return "\uD83D\uDD34";                 // red circle
-                }
-            case ICON_STYLE_MINIMAL: // Compact shapes
-                switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\u26A0\uFE0F";  // warning triangle
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA5"; // horizontal traffic light
-                    case ICON_SLOT_DISTANCE: return "\u2194\uFE0F"; // horizontal arrow
-                    case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F"; // shield
-                    case ICON_SLOT_FIXED: return "\uD83C\uDFAF";    // radar target
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDC41\uFE0F"; // eye
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";     // stop sign
-                    default: return "\u2757";                       // bold exclamation
-                }
-            default: // ICON_STYLE_BOLD (distinct symbols)
-                switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDE90";  // enforcement van/trailer
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";  // enforcement truck/trailer
                     case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
                     case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F"; // stopwatch
                     case ICON_SLOT_POLICE: return "\uD83D\uDC6E";   // police officer
-                    case ICON_SLOT_FIXED: return "\uD83D\uDCF7";    // camera
+                    case ICON_SLOT_FIXED: return "\uD83C\uDFA5";    // mounted camera silhouette
                     case ICON_SLOT_FLOCK: return "\uD83D\uDC41\uFE0F"; // eye
-                    case ICON_SLOT_STOP: return "\uD83D\uDED1";     // stop sign
-                    default: return "\uD83D\uDEA8";                 // rotating beacon
+                    case ICON_SLOT_STOP: return "\u270B";           // raised hand
+                    default: return "\uD83D\uDEA8";                 // siren beacon
+                }
+            case ICON_STYLE_CLASSIC: // Geometric tags
+                switch (slot) {
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDD36";  // orange diamond
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
+                    case ICON_SLOT_DISTANCE: return "\u2194\uFE0F"; // horizontal gap arrow
+                    case ICON_SLOT_POLICE: return "\uD83D\uDD37";   // blue diamond
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF9";    // mounted camcorder
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDD0D";    // scanner lens
+                    case ICON_SLOT_STOP: return "\u26A0\uFE0F";     // warning triangle
+                    default: return "\uD83D\uDD3A";                 // red triangle
+                }
+            case ICON_STYLE_MINIMAL: // Compact clarity
+                switch (slot) {
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDCE6";  // roadside box
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA5"; // horizontal traffic light
+                    case ICON_SLOT_DISTANCE: return "\u23F3";       // hourglass timer
+                    case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F"; // shield
+                    case ICON_SLOT_FIXED: return "\uD83D\uDD2D";    // optical speed scope
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDD0E";    // reader lens
+                    case ICON_SLOT_STOP: return "\u270B";           // raised hand
+                    default: return "\u2757";                       // bold exclamation
+                }
+            default: // ICON_STYLE_BOLD (Tactical symbols)
+                switch (slot) {
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDE90";  // enforcement van/trailer
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
+                    case ICON_SLOT_DISTANCE: return "\uD83D\uDCCF"; // distance gauge / ruler
+                    case ICON_SLOT_POLICE: return "\uD83D\uDE93";   // patrol car
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF8";    // camera with yellow flash burst
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDCE1";    // ALPR radar dish
+                    case ICON_SLOT_STOP: return "\u26A0\uFE0F";     // warning triangle
+                    default: return "\u26A1";                       // high-contrast lightning flash
                 }
         }
     }
@@ -3546,7 +3704,8 @@ public final class MobileSpeedCameras {
             if (!Float.isNaN(headingDeg)) {
                 double brg = bearingDeg(lat, lng, cam.lat, cam.lng);
                 double diff = angleDiff(brg, headingDeg);
-                if (isGoogleReportingOffRoute() && diff > 45.0 && directDist > 40.0) {
+                if ((isGoogleReportingOffRoute() || (activeWarnOnRouteLock && !candidateRoutes.isEmpty() && routeLostStreak >= 2))
+                        && diff > 45.0 && directDist > 40.0) {
                     resetActiveNavAlert();
                     return;
                 }
@@ -3710,7 +3869,9 @@ public final class MobileSpeedCameras {
         if (debugNavActive) {
             return debugNavUpcomingMarkers(maxCount);
         }
-        if (!ON || !NAV || !navigating || maxCount <= 0) return Collections.emptyList();
+        if (!ON || !NAV || !navigating || maxCount <= 0 || Steer.isNonDrivingNavSuppressed()) {
+            return Collections.emptyList();
+        }
 
         List<NavRoadMarker> routeMarkers = collectNavMarkers(maxCount, true);
         double refLat, refLng;
@@ -4236,8 +4397,11 @@ public final class MobileSpeedCameras {
             SensorManager sm = (SensorManager) c.getSystemService(Context.SENSOR_SERVICE);
             if (sm == null) return;
             Sensor sig = sm.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
-            if (sig != null && sm.requestTriggerSensor(SIG_MOTION, sig)) {
-                sigMotionArmed = true;
+            if (sig != null) {
+                if (sigMotionListener == null) sigMotionListener = new SignificantMotionListener();
+                if (sm.requestTriggerSensor(sigMotionListener, sig)) {
+                    sigMotionArmed = true;
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -4245,12 +4409,13 @@ public final class MobileSpeedCameras {
     private static void disarmSignificantMotion(Context c) {
         if (!sigMotionArmed || c == null) return;
         sigMotionArmed = false;
+        if (sigMotionListener == null) return;
         try {
             SensorManager sm = (SensorManager) c.getSystemService(Context.SENSOR_SERVICE);
             if (sm == null) return;
             Sensor sig = sm.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
             if (sig != null) {
-                sm.cancelTriggerSensor(SIG_MOTION, sig);
+                sm.cancelTriggerSensor(sigMotionListener, sig);
             }
         } catch (Throwable ignored) {}
     }

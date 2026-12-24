@@ -160,9 +160,10 @@ final class BlitzerApiClient {
     }
 
     static boolean isPointCoveredByFreshRegion(double lat, double lng, long ttlMs) {
-        if (Double.isNaN(lat) || Double.isNaN(lng) || cached.isEmpty()) return false;
+        if (Double.isNaN(lat) || Double.isNaN(lng)) return false;
         long now = SystemClock.elapsedRealtime();
         List<MobileSpeedCameras.FetchedRegion> regions = coveredRegions;
+        if (regions.isEmpty()) return false;
         for (int i = 0; i < regions.size(); i++) {
             MobileSpeedCameras.FetchedRegion r = regions.get(i);
             long age = now - r.fetchedElapsed;
@@ -183,7 +184,7 @@ final class BlitzerApiClient {
     static boolean isViewportCoveredByCache(double centerLat, double centerLng,
                                             double visHalfLat, double visHalfLng,
                                             long ttlMs) {
-        if (Double.isNaN(centerLat) || Double.isNaN(centerLng) || cached.isEmpty()) return false;
+        if (Double.isNaN(centerLat) || Double.isNaN(centerLng)) return false;
         long now = SystemClock.elapsedRealtime();
         List<MobileSpeedCameras.FetchedRegion> regions = coveredRegions;
         if (regions.isEmpty()) return false;
@@ -1017,6 +1018,7 @@ final class BlitzerApiClient {
         if (kind == MobileSpeedCameras.KIND_POLICE) {
             String reason = optStr(p, "reason");
             if (reason.isEmpty() && infoObj != null) reason = optStr(infoObj, "reason");
+            if (reason.isEmpty() && infoObj != null) reason = optStr(infoObj, "desc");
             if (!reason.isEmpty()) {
                 String clean = reason.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
                 return clean.length() > 90 ? clean.substring(0, 87) + "..." : clean;

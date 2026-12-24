@@ -528,9 +528,9 @@ public final class SpeedCameras {
         // Fallback when SpeedCameras patch is installed without MobileSpeedCameras
         switch (kind) {
             case RED_LIGHT: return "\uD83D\uDEA6";
-            case STOP: return "\uD83D\uDED1";
-            case PLATE: return "\uD83D\uDC41\uFE0F";
-            default: return "\uD83D\uDCF7";
+            case STOP: return "\u26A0\uFE0F";
+            case PLATE: return "\uD83D\uDCE1";
+            default: return "\uD83D\uDCF8";
         }
     }
 
@@ -630,6 +630,44 @@ public final class SpeedCameras {
 
     static List<Camera> cachedCamerasNear(double lat, double lng) {
         return near(CAMERAS, lat, lng, Math.max(1, RING));
+    }
+
+    /**
+     * Resolves an OSM speed/red-light/stop camera or Flock ALPR camera near (lat, lng) for Place Sheet display.
+     * Returns {title, subtitle} or null.
+     */
+    static String[] findNearestTrapText(double lat, double lng, double maxDistMeters) {
+        if ((!ON && !FLOCK) || Double.isNaN(lat) || Double.isNaN(lng)) return null;
+        Camera best = null;
+        double bestDist = maxDistMeters;
+        if (ON && MAP) {
+            List<Camera> osm = near(CAMERAS, lat, lng, 1);
+            for (int i = 0; i < osm.size(); i++) {
+                Camera c = osm.get(i);
+                double d = MobileSpeedCameras.distMeters(lat, lng, c.lat, c.lng);
+                if (d <= bestDist) {
+                    bestDist = d;
+                    best = c;
+                }
+            }
+        }
+        if (FLOCK && FLOCK_MAP) {
+            List<Camera> fl = near(FLOCKS, lat, lng, 1);
+            for (int i = 0; i < fl.size(); i++) {
+                Camera c = fl.get(i);
+                double d = MobileSpeedCameras.distMeters(lat, lng, c.lat, c.lng);
+                if (d <= bestDist) {
+                    bestDist = d;
+                    best = c;
+                }
+            }
+        }
+        if (best == null) return null;
+        String title = label(best);
+        String sub = (best.kind == PLATE)
+                ? "ALPR camera · OpenStreetMap"
+                : "Stationary camera · OpenStreetMap";
+        return new String[]{title, sub};
     }
 
     /**

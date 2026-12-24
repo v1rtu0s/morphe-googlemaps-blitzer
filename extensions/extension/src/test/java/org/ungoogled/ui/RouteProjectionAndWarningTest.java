@@ -23,6 +23,7 @@ final class RouteProjectionAndWarningTest {
         testFixedCameraPassAndOffRouteReset();
         testIconSetsDistinctAndNoRoadClosedGlyph();
         testBrowseKeepsAllLoadedPinsVisible();
+        testPlaceSheetCoordinateResolution();
     }
 
     private static void testStrictRouteProjectionAndCornerOvershootRejection() {
@@ -171,6 +172,7 @@ final class RouteProjectionAndWarningTest {
         TestHarness.ensureApp();
         MobileSpeedCameras.ON = true;
         MobileSpeedCameras.NAV = true;
+        MobileSpeedCameras.SOURCE_MODE = MobileSpeedCameras.SOURCE_BLITZER_ALL;
 
         double[] straightRoute = new double[]{52.5000, 13.4000, 52.5100, 13.4000};
         MobileSpeedCameras.applyNavigatingState(true);
@@ -286,5 +288,31 @@ final class RouteProjectionAndWarningTest {
             TestHarness.assertEquals(north.get(i).id, south.get(i).id,
                     "browse pin ordering must remain stable across pan/zoom");
         }
+    }
+
+    private static void testPlaceSheetCoordinateResolution() {
+        TestHarness.resetAllState();
+        MobileSpeedCameras.ON = true;
+        MobileSpeedCameras.MobileCamera cam = TestHarness.makeCam(
+                "blz:place1", 52.52000, 13.40500,
+                MobileSpeedCameras.KIND_FIXED_SPEED, "50 km/h", 50, "Alexanderplatz", 4);
+        BlitzerApiClient.cached = Collections.singletonList(cam);
+
+        String resolvedDms = MobileSpeedCameras.resolvePlaceName("52\u00B031'12,0\"\u00A0N\u00A013\u00B024'18,0\"\u00A0O");
+        TestHarness.assertTrue(resolvedDms.contains("Fixed speed camera") && resolvedDms.contains("50 km/h"),
+                "German DMS coordinate with NBSP must resolve to full trap title, got: " + resolvedDms);
+
+        String resolvedMultiline = MobileSpeedCameras.resolvePlaceName("Dropped pin\n52.52000, 13.40500 \u00B7 Berlin");
+        TestHarness.assertTrue(resolvedMultiline.contains("Fixed speed camera"),
+                "Multiline Dropped pin + coordinate suffix must resolve to trap title, got: " + resolvedMultiline);
+
+        TestHarness.assertEquals("Brandenburg Gate",
+                MobileSpeedCameras.resolvePlaceName("Brandenburg Gate"),
+                "Real named POIs must never be altered");
+
+        double[] unicodeMinus = MobileSpeedCameras.parseCoordinatesFromText("\u221233.86880,\u00A0151.20930");
+        TestHarness.assertNotNull(unicodeMinus, "Unicode minus decimal coordinates must parse");
+        TestHarness.assertTrue(unicodeMinus[0] < -33.86 && unicodeMinus[1] > 151.20,
+                "Unicode minus must preserve negative sign");
     }
 }

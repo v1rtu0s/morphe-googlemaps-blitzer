@@ -222,9 +222,12 @@ final class BlitzerApiClientTest {
                 return;
             }
             String q = ex.getRequestURI().getQuery();
-            if (q != null && q.contains("z=16")) {
+            if (q != null && (q.contains("z=17") || q.contains("z=16"))) {
                 drillHits.incrementAndGet();
                 String body = "{\"pois\":[{\"id\":\"drill1\",\"lat\":52.5215,\"lng\":13.4065,\"type\":\"1\",\"vmax\":\"60\",\"counter\":\"5\",\"address\":{\"street\":\"Friedrichstr.\"}}]}";
+                TestHarness.sendResponse(ex, 200, body);
+            } else if (q != null && q.contains("z=15")) {
+                String body = "{\"pois\":[{\"lat\":52.5215,\"lng\":13.4065,\"type\":\"1000\",\"counter\":\"2\"}]}";
                 TestHarness.sendResponse(ex, 200, body);
             } else {
                 overviewHits.incrementAndGet();

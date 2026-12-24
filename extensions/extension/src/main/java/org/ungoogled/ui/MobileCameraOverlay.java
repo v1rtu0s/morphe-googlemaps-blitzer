@@ -79,7 +79,11 @@ final class MobileCameraOverlay {
     private static final String MAPS_ACTIVITY = "com.google.android.maps.MapsActivity";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final DecelerateInterpolator DECEL_INTERP = new DecelerateInterpolator(1.6f);
+    private static DecelerateInterpolator decelInterp;
+    private static DecelerateInterpolator decelInterp() {
+        if (decelInterp == null) decelInterp = new DecelerateInterpolator(1.6f);
+        return decelInterp;
+    }
     private static final UiTicker UI_TICKER = new UiTicker();
     private static final SpotlightExpireRunnable SPOTLIGHT_EXPIRE = new SpotlightExpireRunnable();
     private static final ClearWakeFlagsRunnable CLEAR_WAKE_FLAGS = new ClearWakeFlagsRunnable();
@@ -585,18 +589,14 @@ final class MobileCameraOverlay {
             }
         }
 
-        if (!MobileSpeedCameras.ON) {
-            spotlightOpen = false;
-            detachMainMapViews();
-            return;
-        }
-
         // Hide all overlays only when typing into an input field (Search / Origin / Destination) or during Offline Area Picker
         boolean suppressAll = (decor.findFocus() instanceof EditText)
                 || decor.findViewWithTag(PickerOverlay.TAG) != null
                 || decor.findViewWithTag("ua_picker_overlay") != null;
         if (suppressAll) {
             stopSheetCoverWatch();
+            lastPlaceSheetPatchTopY = -1;
+            lastPlaceSheetPatchElapsed = 0L;
             if (fabView != null) fabView.setVisibility(View.GONE);
             if (spotlightView != null) spotlightView.setVisibility(View.GONE);
             if (navRoadMarkersView != null) {
@@ -606,15 +606,21 @@ final class MobileCameraOverlay {
             return;
         }
 
-        if (inRoutePreview) {
-            SavedOnMap.refreshIfEmptyInNav();
-        }
-
-        if (!inRoutePreview && sheetRaised) {
+        if (sheetRaised) {
             patchPlaceSheetCoordinateViews(decor, sheetTopY, nowTick);
         } else {
             lastPlaceSheetPatchTopY = -1;
             lastPlaceSheetPatchElapsed = 0L;
+        }
+
+        if (!MobileSpeedCameras.ON) {
+            spotlightOpen = false;
+            detachMainMapViews();
+            return;
+        }
+
+        if (inRoutePreview) {
+            SavedOnMap.refreshIfEmptyInNav();
         }
 
         boolean dark = isMainMapDark(a);
@@ -777,7 +783,7 @@ final class MobileCameraOverlay {
                     navAlertView.setAlpha(0f);
                     navAlertView.setTranslationY(-14f * dd);
                     navAlertView.animate().alpha(1f).translationY(0f)
-                            .setDuration(220L).setInterpolator(DECEL_INTERP).start();
+                            .setDuration(220L).setInterpolator(decelInterp()).start();
                 }
             } else {
                 ViewGroup.LayoutParams rawLp = navAlertView.getLayoutParams();
@@ -985,7 +991,7 @@ final class MobileCameraOverlay {
                     navAlertView.setAlpha(0f);
                     navAlertView.setTranslationY(-14f * d);
                     navAlertView.animate().alpha(1f).translationY(0f)
-                            .setDuration(220L).setInterpolator(DECEL_INTERP).start();
+                            .setDuration(220L).setInterpolator(decelInterp()).start();
                 }
             } else {
                 ViewGroup.LayoutParams rawLp = navAlertView.getLayoutParams();
@@ -1024,7 +1030,7 @@ final class MobileCameraOverlay {
                     navRailView.setAlpha(0f);
                     navRailView.setTranslationX(-12f * d);
                     navRailView.animate().alpha(1f).translationX(0f)
-                            .setDuration(220L).setInterpolator(DECEL_INTERP).start();
+                            .setDuration(220L).setInterpolator(decelInterp()).start();
                 }
             } else {
                 ViewGroup.LayoutParams rawLp = navRailView.getLayoutParams();
@@ -1485,7 +1491,15 @@ final class MobileCameraOverlay {
     private static final int[] SHEET_WIN_LOC = new int[2];
     private static final int[] SHEET_VIEW_LOC = new int[2];
     private static final int[] SHEET_TARGET_LOC = new int[2];
-    private static final Rect SHEET_CLIP_RECT = new Rect();
+    private static Rect sheetClipRect;
+    private static Rect sheetClipRect() {
+        Rect r = sheetClipRect;
+        if (r == null) {
+            r = new Rect();
+            sheetClipRect = r;
+        }
+        return r;
+    }
     private static final List<WeakReference<View>> SHEET_COVER_VIEWS = new ArrayList<>(16);
     private static WeakReference<ViewGroup> sheetWatchDecor = new WeakReference<>(null);
     private static SheetCoverPreDrawListener sheetPreDrawListener;
@@ -1884,8 +1898,9 @@ final class MobileCameraOverlay {
                     if (clipH < 0) {
                         navRoadMarkersView.setClipBounds(null);
                     } else {
-                        SHEET_CLIP_RECT.set(0, clipTop, vw, clipH);
-                        navRoadMarkersView.setClipBounds(SHEET_CLIP_RECT);
+                        Rect clipRect = sheetClipRect();
+                        clipRect.set(0, clipTop, vw, clipH);
+                        navRoadMarkersView.setClipBounds(clipRect);
                     }
                     // If revealing from completely hidden (0px), top Directions header moved, or primary alert needs repositioning
                     if (prevClipH == 0 && clipH != 0) {
@@ -1915,8 +1930,9 @@ final class MobileCameraOverlay {
                     if (clipH < 0) {
                         spotlightView.setClipBounds(null);
                     } else {
-                        SHEET_CLIP_RECT.set(0, 0, vw, clipH);
-                        spotlightView.setClipBounds(SHEET_CLIP_RECT);
+                        Rect clipRect = sheetClipRect();
+                        clipRect.set(0, 0, vw, clipH);
+                        spotlightView.setClipBounds(clipRect);
                     }
                 }
             }
@@ -2162,11 +2178,18 @@ final class MobileCameraOverlay {
         }
     }
 
+    private static void patchPlaceSheetCoordinateViews(ViewGroup decor) {
+        if (decor == null) return;
+        lastPlaceSheetPatchElapsed = 0L;
+        int topY = computeLiveSheetTopScreenY(decor);
+        patchPlaceSheetCoordinateViews(decor, topY >= 0 ? Math.max(0, topY - SHEET_WIN_LOC[1]) : 0, SystemClock.elapsedRealtime());
+    }
+
     private static void patchPlaceSheetCoordinateViews(ViewGroup decor, int sheetTopY, long nowElapsed) {
-        if (decor == null || !MobileSpeedCameras.ON) return;
+        if (decor == null || !MobileSpeedCameras.isPlaceSheetResolutionEnabled()) return;
         if (lastPlaceSheetPatchElapsed != 0L
                 && Math.abs(sheetTopY - lastPlaceSheetPatchTopY) <= 12
-                && (nowElapsed - lastPlaceSheetPatchElapsed) < 1_400L) {
+                && (nowElapsed - lastPlaceSheetPatchElapsed) < 220L) {
             return;
         }
         lastPlaceSheetPatchElapsed = nowElapsed;
@@ -2176,8 +2199,8 @@ final class MobileCameraOverlay {
             collectVisibleTextViews(decor, PLACE_SHEET_TEXT_VIEWS);
             if (PLACE_SHEET_TEXT_VIEWS.isEmpty()) return;
 
-            MobileSpeedCameras.MobileCamera activeCam = MobileSpeedCameras.activePlaceSheetCamera();
-            String activeTitle = activeCam != null ? MobileSpeedCameras.label(activeCam) : null;
+            MobileSpeedCameras.PlaceTrapMatch activeMatch = MobileSpeedCameras.activePlaceSheetMatch();
+            String activeTitle = activeMatch != null ? activeMatch.title : null;
             boolean titleShown = false;
             boolean subtitleShown = false;
 
@@ -2193,7 +2216,6 @@ final class MobileCameraOverlay {
                 }
             }
 
-            long nowWall = System.currentTimeMillis();
             for (int i = 0; i < PLACE_SHEET_TEXT_VIEWS.size(); i++) {
                 TextView tv = PLACE_SHEET_TEXT_VIEWS.get(i);
                 try {
@@ -2202,18 +2224,18 @@ final class MobileCameraOverlay {
                     String raw = cs.toString().trim();
                     if (raw.isEmpty()) continue;
 
-                    MobileSpeedCameras.MobileCamera matched = MobileSpeedCameras.matchCameraForCoordinateText(raw);
-                    if (matched == null && activeCam != null && MobileSpeedCameras.isCoordinateOrGenericPinTitle(raw)) {
-                        matched = activeCam;
+                    MobileSpeedCameras.PlaceTrapMatch matched = MobileSpeedCameras.matchTrapForCoordinateText(raw);
+                    if (matched == null && activeMatch != null && MobileSpeedCameras.isCoordinateOrGenericPinTitle(raw)) {
+                        matched = activeMatch;
                     }
                     if (matched == null) continue;
 
-                    String wantTitle = MobileSpeedCameras.label(matched);
-                    String wantSub = MobileSpeedCameras.subtitle(matched, nowWall);
+                    String wantTitle = matched.title;
+                    String wantSub = matched.subtitle;
                     if (!titleShown) {
                         tv.setText(wantTitle);
                         titleShown = true;
-                        activeCam = matched;
+                        activeMatch = matched;
                     } else if (!subtitleShown && !wantTitle.equals(raw) && !wantSub.equals(raw)) {
                         tv.setText(wantSub);
                         subtitleShown = true;
@@ -2594,7 +2616,7 @@ final class MobileCameraOverlay {
                         setScaleY(0.92f);
                     } else {
                         animate().cancel();
-                        animate().scaleX(0.92f).scaleY(0.92f).setDuration(80L).setInterpolator(DECEL_INTERP).start();
+                        animate().scaleX(0.92f).scaleY(0.92f).setDuration(80L).setInterpolator(decelInterp()).start();
                     }
                     return true;
 
@@ -2610,7 +2632,7 @@ final class MobileCameraOverlay {
                             setScaleY(1.04f);
                         } else {
                             animate().cancel();
-                            animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L).setInterpolator(DECEL_INTERP).start();
+                            animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L).setInterpolator(decelInterp()).start();
                         }
                     }
                     if (dragging) {
@@ -2635,7 +2657,7 @@ final class MobileCameraOverlay {
                             setScaleX(1f);
                             setScaleY(1f);
                         } else {
-                            animate().scaleX(1f).scaleY(1f).setDuration(110L).setInterpolator(DECEL_INTERP).start();
+                            animate().scaleX(1f).scaleY(1f).setDuration(110L).setInterpolator(decelInterp()).start();
                         }
                         float fx = decor.getWidth() > boxPx ? (float) lp.leftMargin / (decor.getWidth() - boxPx) : 0f;
                         float fy = decor.getHeight() > boxPx ? (float) lp.topMargin / (decor.getHeight() - boxPx) : 0f;
@@ -2660,7 +2682,7 @@ final class MobileCameraOverlay {
                         setScaleY(1f);
                     } else {
                         animate().cancel();
-                        animate().scaleX(1f).scaleY(1f).setDuration(100L).setInterpolator(DECEL_INTERP).start();
+                        animate().scaleX(1f).scaleY(1f).setDuration(100L).setInterpolator(decelInterp()).start();
                     }
                     return true;
             }
@@ -3246,8 +3268,9 @@ final class MobileCameraOverlay {
                 }
                 lastAppliedMarkerClipTop = clipTop;
                 lastAppliedMarkerClipH = clipH;
-                SHEET_CLIP_RECT.set(0, clipTop, w, clipH);
-                setClipBounds(SHEET_CLIP_RECT);
+                Rect clipRect = sheetClipRect();
+                clipRect.set(0, clipTop, w, clipH);
+                setClipBounds(clipRect);
             }
         }
 
