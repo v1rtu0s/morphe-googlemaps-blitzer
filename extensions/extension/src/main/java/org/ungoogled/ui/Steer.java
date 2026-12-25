@@ -475,6 +475,7 @@ public final class Steer {
                     navNonDrivingHint = false;
                     SavedOnMap.clearRouteDrawn();
                     SavedOnMap.refreshNow();
+                    SavedOnMap.schedulePostTransitionVerify();
                     if (Shapes.mobileSpeedCamerasPatched()) {
                         MobileCameraOverlay.onSettingsOrStateChanged();
                     }
@@ -519,6 +520,7 @@ public final class Steer {
         directionsMode = -1;
         directionsModeElapsed = 0L;
         SavedOnMap.refreshNow();
+        SavedOnMap.schedulePostTransitionVerify();
         if (Shapes.mobileSpeedCamerasPatched()) {
             MobileCameraOverlay.onSettingsOrStateChanged();
         }

@@ -20,6 +20,7 @@ final class TransitAndNavLifecycleTest {
         testTransitSessionSuppressesAlertsWithoutKillingBrowsePins();
         testLiveDrivingHeartbeatOverridesStaleNonDrivingSignal();
         testDirectionsRecordNullOutsideNavResetsRouteState();
+        testTransitLookupAndClosePreservesPinsAcrossAllRecoveryPaths();
     }
 
     private static void testTransitSessionSuppressesAlertsWithoutKillingBrowsePins() {
@@ -163,5 +164,88 @@ final class TransitAndNavLifecycleTest {
         TestHarness.assertEquals(-1, Steer.directionsMode, "directionsMode reset to -1");
         TestHarness.assertFalse(Steer.navNonDrivingHint, "navNonDrivingHint cleared");
         TestHarness.assertFalse(SavedOnMap.isRouteDrawn(), "routeOnly cleared on null record");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testTransitLookupAndClosePreservesPinsAcrossAllRecoveryPaths() {
+        TestHarness.resetAllState();
+        TestHarness.ensureApp();
+        MobileSpeedCameras.ON = true;
+        MobileSpeedCameras.MAP = true;
+        MobileSpeedCameras.NAV = true;
+
+        MobileSpeedCameras.MobileCamera cam = TestHarness.makeCam(
+                "blz:transit_preview", 52.5236, 13.4050,
+                MobileSpeedCameras.KIND_MOBILE_SPEED, "50 km/h", 50, "Torstr.", 4);
+        BlitzerApiClient.cached = Collections.singletonList(cam);
+        MapsCameraBridge.lastLiveCamLat = 52.5200;
+        MapsCameraBridge.lastLiveCamLng = 13.4050;
+
+        Object gen = new Object();
+        SavedOnMap.registerGenerator(gen);
+        SavedOnMap.shown(gen, true);
+        List<Object> initial = (List<Object>) SavedOnMap.withLocal(gen, Collections.singletonList("maps:saved_home"));
+        TestHarness.assertTrue(initial.contains("maps:saved_home"), "personal place present on browse map");
+        TestHarness.assertTrue(initial.size() >= 2, "speed trap pin present on browse map");
+
+        // Enter public transportation lookup (route drawn, no navigation started)
+        TestHarness.assertTrue(SavedOnMap.visible(gen, false), "Transit lookup must keep generator enabled");
+        List<Object> duringTransit = (List<Object>) SavedOnMap.withLocal(gen, Collections.emptyList());
+        TestHarness.assertTrue(duringTransit.size() >= 1, "speed trap pin stays visible during Transit lookup");
+
+        // Empty list during Transit must not overwrite previously saved Maps places
+        List<Object> restoredPlaces = (List<Object>) SavedOnMap.placesFor(gen, Collections.emptyList());
+        TestHarness.assertTrue(restoredPlaces.contains("maps:saved_home"),
+                "saved Maps places must not be wiped by empty list during Transit");
+
+        // Exit Transit directions -> null record clears routeOnly & marks routeClosedSinceSession
+        Steer.onDirectionsRecord(new Object(), null);
+        Looper.drainMainLooper();
+        TestHarness.assertFalse(SavedOnMap.isRouteDrawn(), "routeOnly cleared after closing Transit");
+
+        // Late direct switchMethod(false) from Transit teardown MUST be blocked without re-entering routeOnly
+        TestHarness.assertTrue(SavedOnMap.overrideShown(gen, false),
+                "late overrideShown(false) after closing Transit must return true while trap pins are enabled");
+        TestHarness.assertFalse(SavedOnMap.isRouteDrawn(),
+                "browse-mode overrideShown(false) must not strip personal saved places into routeOnly");
+
+        // If an unhooked path still reports shown(false), recovery flags must trigger re-enable
+        SavedOnMap.shown(gen, false);
+        TestHarness.assertTrue(SavedOnMap.hasDisabledLiveGenerator(), "disabled generator detected for recovery");
+        TestHarness.assertTrue(SavedOnMap.needsEnable(gen), "needsEnable returns true on disabled generator");
+
+        // If Maps recreates a fresh generator after Transit, empty-generator recovery must detect it
+        SavedOnMap.shown(gen, true);
+        Object freshGen = new Object();
+        SavedOnMap.registerGenerator(freshGen);
+        TestHarness.assertTrue(SavedOnMap.hasEmptyLiveGenerator(),
+                "fresh empty generator after Transit detected for refresh");
+        List<Object> afterRecreate = (List<Object>) SavedOnMap.withLocal(freshGen, Collections.singletonList("maps:saved_home"));
+        TestHarness.assertTrue(afterRecreate.contains("maps:saved_home"), "personal place restored on recreated generator");
+        TestHarness.assertTrue(afterRecreate.size() >= 2, "speed trap pin present on recreated generator");
+
+        // Auxiliary idle generators must not evict an active generator carrying pins
+        for (int i = 0; i < 16; i++) {
+            SavedOnMap.registerGenerator(new Object());
+        }
+        TestHarness.assertFalse(SavedOnMap.isNativePinsFailsafeActive(), "failsafe stays off while native pins healthy");
+
+        // Simulate 3 consecutive watchdog misses on a disabled/empty generator -> failsafe engages automatically
+        SavedOnMap.resetWatchdogForTest();
+        Object stalledGen = new Object();
+        SavedOnMap.registerGenerator(stalledGen);
+        SavedOnMap.shown(stalledGen, false);
+        for (int i = 0; i < 4; i++) {
+            SystemClock.advanceTestMs(900L);
+            SavedOnMap.runSafetyWatchdog();
+            Looper.drainMainLooper();
+        }
+        TestHarness.assertTrue(SavedOnMap.isNativePinsFailsafeActive(),
+                "watchdog must engage overlay failsafe after repeated native pin misses");
+
+        // Once withLocal() injects a real trap pin again, failsafe disengages automatically
+        SavedOnMap.withLocal(stalledGen, Collections.emptyList());
+        TestHarness.assertFalse(SavedOnMap.isNativePinsFailsafeActive(),
+                "failsafe must disengage automatically once native withLocal() recovers");
     }
 }

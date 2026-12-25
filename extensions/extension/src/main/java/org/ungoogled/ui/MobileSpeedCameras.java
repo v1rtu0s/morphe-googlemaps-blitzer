@@ -524,22 +524,41 @@ public final class MobileSpeedCameras {
 
     private static volatile boolean initialCamPollScheduled = false;
 
-    // Debug / Test Live Navigation View simulator & projection telemetry
+    // Real-pipeline virtual Test Drive simulator & projection telemetry
     static volatile boolean debugNavActive = false;
     private static volatile boolean pendingStartDebugNav = false;
     private static volatile boolean debugNavPaused = false;
-    private static volatile int debugNavScenarioIdx = 0; // 0=nearest real/synth 50, 1=synth 50 mobile, 2=synth 70 trailer, 3=synth 100 fixed
+    private static volatile boolean debugFreeSteer = false;
+    private static volatile boolean debugUsingLiveTraps = false;
+    private static volatile int debugNavScenarioIdx = 0; // 0 = live nearby traps (fallback demo), 1 = mixed demo loop
+    private static volatile int debugNextJumpIdx = 0;
     private static volatile double debugStartLat = Double.NaN, debugStartLng = Double.NaN;
     private static volatile double debugUserLat = Double.NaN, debugUserLng = Double.NaN;
-    private static volatile float debugHeadingDeg = 28f;
+    private static volatile float debugHeadingDeg = 0f;
     private static volatile float debugSpeedKmh = 72f;
-    private static volatile double debugRemainingM = 740.0;
+    private static volatile double debugAlongM = 0.0;
     private static volatile double debugInitialDistM = 740.0;
     private static volatile long debugLastStepMs = 0L;
+    private static volatile long debugLastEvalMs = 0L;
     private static volatile long debugNavStartedElapsed = 0L;
-    private static volatile boolean debugPassedShown = false;
+    private static volatile RouteGeometry debugRoute = null;
+    private static volatile List<MobileCamera> debugDemoCams = Collections.emptyList();
+    private static volatile List<MobileCamera> debugRouteTraps = Collections.emptyList();
     private static volatile MobileCamera debugPrimaryCam = null;
     private static volatile MobileCamera debugSecondaryCam = null;
+
+    // Pre-test snapshot so exiting Test Drive restores 100% of real state cleanly
+    private static volatile boolean debugStateSaved = false;
+    private static volatile List<RouteGeometry> savedRealCandidateRoutes = Collections.emptyList();
+    private static volatile boolean savedRealRoutesFromSession = false;
+    private static volatile int savedRealLockedRouteIdx = -1;
+    private static volatile double savedRealLockedRouteAlongM = 0.0;
+    private static volatile int savedRealRouteLostStreak = 0;
+    private static volatile Location savedRealLastLocation = null;
+    private static volatile float savedRealCurrentHeading = Float.NaN;
+    private static volatile float savedRealCurrentSpeedMs = 0f;
+    private static Map<String, ApproachState> savedRealApproaches = null;
+    private static Map<String, Long> savedRealAudioAlerted = null;
 
     static final class PlaceTrapMatch {
         final String title;
@@ -1767,7 +1786,6 @@ public final class MobileSpeedCameras {
     }
 
     static String activeNavAlertReason() {
-        if (debugNavActive) return "ON ROUTE";
         return activeWarnReason != null ? activeWarnReason : "";
     }
 
@@ -1978,9 +1996,7 @@ public final class MobileSpeedCameras {
         navigating = on;
         Steer.navigation(on);
         if (on && debugNavActive) {
-            debugNavActive = false;
-            debugPrimaryCam = null;
-            debugSecondaryCam = null;
+            stopDebugNav();
         }
         invalidateMemoizedLists();
         approaches.clear();
@@ -2681,19 +2697,9 @@ public final class MobileSpeedCameras {
             }
         }
 
-        List<MobileCamera> source = BlitzerApiClient.withLiveExternalSources(BlitzerApiClient.cached, refLat, refLng);
-        if (debugNavActive && (debugPrimaryCam != null || debugSecondaryCam != null)) {
-            List<MobileCamera> merged = new ArrayList<>(source.size() + 2);
-            if (debugPrimaryCam != null) merged.add(debugPrimaryCam);
-            if (debugSecondaryCam != null) merged.add(debugSecondaryCam);
-            for (int i = 0; i < source.size(); i++) {
-                MobileCamera c = source.get(i);
-                if (debugPrimaryCam != null && debugPrimaryCam.id.equals(c.id)) continue;
-                if (debugSecondaryCam != null && debugSecondaryCam.id.equals(c.id)) continue;
-                merged.add(c);
-            }
-            source = merged;
-        }
+        List<MobileCamera> source = debugNavActive
+                ? getDebugEvaluationSnapshot(refLat, refLng)
+                : BlitzerApiClient.withLiveExternalSources(BlitzerApiClient.cached, refLat, refLng);
         if (source.isEmpty()) return Collections.emptyList();
 
         if (Double.isNaN(refLat) || Double.isNaN(refLng)) {
@@ -3492,15 +3498,15 @@ public final class MobileSpeedCameras {
     }
 
     static void evaluateNavigationWarning(Location l, float speedMs, float headingDeg) {
-        if (l == null || !ON || !NAV || !navigating) return;
-        if (Steer.isNonDrivingNavSuppressed()) {
+        if (l == null || !ON || !NAV || (!navigating && !debugNavActive)) return;
+        if (!debugNavActive && Steer.isNonDrivingNavSuppressed()) {
             if (activeWarnCam != null) resetActiveNavAlert();
             return;
         }
         long now = SystemClock.elapsedRealtime();
         double lat = l.getLatitude(), lng = l.getLongitude();
-        if (speedMs >= 1.5f || OsmRoadMatcher.lastRoadTileAttemptElapsed == 0L
-                || (now - OsmRoadMatcher.lastRoadTileAttemptElapsed) >= 15_000L) {
+        if (!debugNavActive && (speedMs >= 1.5f || OsmRoadMatcher.lastRoadTileAttemptElapsed == 0L
+                || (now - OsmRoadMatcher.lastRoadTileAttemptElapsed) >= 15_000L)) {
             OsmRoadMatcher.maybeFetchRoadTileAsync(lat, lng);
         }
         int minConfs = CONFIRM_THRESHOLDS[MIN_CONFIRMS_IDX];
@@ -3528,7 +3534,9 @@ public final class MobileSpeedCameras {
         // Identify any alternative candidate routes that currently share our trunk before an upcoming fork
         List<RouteGeometry> sharedAltRoutes = collectSharedAltRoutes(rm, lat, lng, drivenHeading);
 
-        List<MobileCamera> snapshot = BlitzerApiClient.withLiveExternalSources(BlitzerApiClient.cached, lat, lng);
+        List<MobileCamera> snapshot = debugNavActive
+                ? getDebugEvaluationSnapshot(lat, lng)
+                : BlitzerApiClient.withLiveExternalSources(BlitzerApiClient.cached, lat, lng);
         List<MobileCamera> fallbackCandidates = new ArrayList<>();
         double[] alongOut = new double[1];
         for (int i = 0; i < snapshot.size(); i++) {
@@ -3694,6 +3702,14 @@ public final class MobileSpeedCameras {
         if (soundCooldownOk) {
             Chime.mobileCamera();
             MobileCameraOverlay.triggerRedFlash();
+            if (debugNavActive && AA_ALERTS) {
+                Context app = Shapes.appContext();
+                if (app != null) {
+                    try {
+                        MobileWatcherService.postAaAlert(app, bestCam, bestAlertDistM, bestReason);
+                    } catch (Throwable ignored) {}
+                }
+            }
         }
         MobileCameraOverlay.showOrUpdateNavAlert(bestCam, bestAlertDistM, bestOnRoute, false);
     }
@@ -3886,9 +3902,6 @@ public final class MobileSpeedCameras {
     }
 
     static double getSmoothedNavAlertDistM() {
-        if (debugNavActive) {
-            return Math.max(0.0, debugRemainingM);
-        }
         MobileCamera cam = activeWarnCam;
         if (cam == null || activeWarnPassedAtElapsed > 0L) {
             return 0.0;
@@ -3914,16 +3927,10 @@ public final class MobileSpeedCameras {
     }
 
     static double getActiveWarnRailScaleM() {
-        if (debugNavActive) {
-            return debugInitialDistM > 980.0 ? 1500.0 : 1000.0;
-        }
         return activeWarnRailScaleM;
     }
 
     static float getCurrentNavSpeedMs() {
-        if (debugNavActive) {
-            return debugSpeedKmh / 3.6f;
-        }
         return currentSpeedMs;
     }
 
@@ -4173,19 +4180,114 @@ public final class MobileSpeedCameras {
         return debugNavPaused;
     }
 
+    static boolean isDebugFreeSteer() {
+        return debugFreeSteer;
+    }
+
+    static boolean isDebugUsingLiveTraps() {
+        return debugUsingLiveTraps;
+    }
+
+    static double debugUserLat() {
+        return debugUserLat;
+    }
+
+    static double debugUserLng() {
+        return debugUserLng;
+    }
+
+    static float debugHeadingDeg() {
+        return debugHeadingDeg;
+    }
+
+    static float debugSpeedKmh() {
+        return debugSpeedKmh;
+    }
+
+    static RouteGeometry debugRouteGeometry() {
+        return debugRoute;
+    }
+
+    static int minConfirmThreshold() {
+        return CONFIRM_THRESHOLDS[MIN_CONFIRMS_IDX];
+    }
+
+    static List<MobileCamera> getDebugEvaluationSnapshot(double refLat, double refLng) {
+        if (!debugNavActive) {
+            return BlitzerApiClient.withLiveExternalSources(BlitzerApiClient.cached, refLat, refLng);
+        }
+        List<MobileCamera> demo = debugDemoCams;
+        if (!debugUsingLiveTraps && !demo.isEmpty()) {
+            return demo;
+        }
+        List<MobileCamera> live = BlitzerApiClient.withLiveExternalSources(BlitzerApiClient.cached, refLat, refLng);
+        if (demo.isEmpty()) return live;
+        List<MobileCamera> merged = new ArrayList<>(live.size() + demo.size());
+        merged.addAll(demo);
+        merged.addAll(live);
+        return merged;
+    }
+
+    private static void saveRealStateForDebug() {
+        if (debugStateSaved) return;
+        debugStateSaved = true;
+        savedRealCandidateRoutes = candidateRoutes;
+        savedRealRoutesFromSession = candidateRoutesFromSession;
+        savedRealLockedRouteIdx = lockedRouteIdx;
+        savedRealLockedRouteAlongM = lockedRouteAlongM;
+        savedRealRouteLostStreak = routeLostStreak;
+        savedRealLastLocation = lastLocation;
+        savedRealCurrentHeading = currentHeading;
+        savedRealCurrentSpeedMs = currentSpeedMs;
+        savedRealApproaches = new HashMap<>(approaches);
+        savedRealAudioAlerted = new HashMap<>(audioAlerted);
+    }
+
+    private static void restoreRealStateAfterDebug() {
+        if (!debugStateSaved) return;
+        debugStateSaved = false;
+        candidateRoutes = savedRealCandidateRoutes;
+        candidateRoutesFromSession = savedRealRoutesFromSession;
+        lockedRouteIdx = savedRealLockedRouteIdx;
+        lockedRouteAlongM = savedRealLockedRouteAlongM;
+        routeLostStreak = savedRealRouteLostStreak;
+        lastLocation = savedRealLastLocation;
+        currentHeading = savedRealCurrentHeading;
+        currentSpeedMs = savedRealCurrentSpeedMs;
+        approaches.clear();
+        if (savedRealApproaches != null) {
+            approaches.putAll(savedRealApproaches);
+            savedRealApproaches = null;
+        }
+        audioAlerted.clear();
+        if (savedRealAudioAlerted != null) {
+            audioAlerted.putAll(savedRealAudioAlerted);
+            savedRealAudioAlerted = null;
+        }
+    }
+
     static void startDebugNav(ViewGroup decor) {
         if (navigating) return;
         MapViewport vp = readMapViewport(decor);
         double anchorLat = vp != null ? vp.lat : (lastLocation != null ? lastLocation.getLatitude() : 52.52000);
         double anchorLng = vp != null ? vp.lng : (lastLocation != null ? lastLocation.getLongitude() : 13.40500);
+        float initHeading = vp != null ? vp.bearing : 0f;
+        startDebugNavAt(anchorLat, anchorLng, initHeading);
+    }
+
+    static void startDebugNavAt(double anchorLat, double anchorLng, float initHeading) {
+        if (navigating) return;
+        saveRealStateForDebug();
         debugStartLat = anchorLat;
         debugStartLng = anchorLng;
-        debugHeadingDeg = vp != null ? vp.bearing : 28f;
+        debugHeadingDeg = ((initHeading % 360f) + 360f) % 360f;
         debugSpeedKmh = 72f;
         debugNavPaused = false;
+        debugFreeSteer = false;
+        debugNextJumpIdx = 0;
         debugNavStartedElapsed = SystemClock.elapsedRealtime();
         debugNavActive = true;
-        rebuildDebugNavScenario(false);
+        rebuildDebugNavScenario();
         invalidateAndRefreshMapPins();
         MobileCameraOverlay.onSettingsOrStateChanged();
     }
@@ -4195,11 +4297,15 @@ public final class MobileSpeedCameras {
         pendingStartDebugNav = false;
         debugNavActive = false;
         debugNavPaused = false;
+        debugFreeSteer = false;
         debugNavStartedElapsed = 0L;
-        debugPassedShown = false;
+        debugRoute = null;
+        debugDemoCams = Collections.emptyList();
+        debugRouteTraps = Collections.emptyList();
         debugPrimaryCam = null;
         debugSecondaryCam = null;
-        activeNavAlertCamId = "";
+        resetActiveNavAlert();
+        restoreRealStateAfterDebug();
         invalidateAndRefreshMapPins();
         MobileCameraOverlay.onExitedDebugNavigation();
     }
@@ -4207,15 +4313,23 @@ public final class MobileSpeedCameras {
     static void restartDebugNav() {
         if (!debugNavActive) return;
         debugNavPaused = false;
-        debugPassedShown = false;
-        debugRemainingM = debugInitialDistM;
-        debugLastStepMs = SystemClock.elapsedRealtime();
-        stepDebugNavPosition();
-        if (debugPrimaryCam != null) {
-            Chime.mobileCamera(true);
-            MobileCameraOverlay.triggerRedFlash();
-            MobileCameraOverlay.showOrUpdateNavAlert(debugPrimaryCam, debugRemainingM, true, false);
+        debugFreeSteer = false;
+        debugAlongM = 0.0;
+        debugNextJumpIdx = 0;
+        approaches.clear();
+        audioAlerted.clear();
+        resetActiveNavAlert();
+        if (debugRoute != null) {
+            candidateRoutes = Collections.singletonList(debugRoute);
+            candidateRoutesFromSession = true;
         }
+        lockedRouteIdx = debugRoute != null ? 0 : -1;
+        lockedRouteAlongM = 0.0;
+        routeLostStreak = 0;
+        debugLastStepMs = SystemClock.elapsedRealtime();
+        debugLastEvalMs = 0L;
+        syncDebugCarFromRoute();
+        evaluateDebugStepNow();
         invalidateAndRefreshMapPins();
     }
 
@@ -4226,94 +4340,244 @@ public final class MobileSpeedCameras {
         MobileCameraOverlay.onSettingsOrStateChanged();
     }
 
+    static void toggleDebugFreeSteer() {
+        if (!debugNavActive) return;
+        debugFreeSteer = !debugFreeSteer;
+        debugLastStepMs = SystemClock.elapsedRealtime();
+        debugLastEvalMs = 0L;
+        if (debugFreeSteer) {
+            candidateRoutes = Collections.emptyList();
+            lockedRouteIdx = -1;
+            lockedRouteAlongM = 0.0;
+            routeLostStreak = 0;
+        } else if (debugRoute != null) {
+            candidateRoutes = Collections.singletonList(debugRoute);
+            candidateRoutesFromSession = true;
+            RouteMatch rm = matchUserToRoutes(debugUserLat, debugUserLng, debugHeadingDeg);
+            if (rm != null) {
+                debugAlongM = rm.alongM;
+            } else {
+                syncDebugCarFromRoute();
+            }
+        }
+        evaluateDebugStepNow();
+        invalidateAndRefreshMapPins();
+    }
+
+    static void steerDebugNav(float deltaDeg) {
+        if (!debugNavActive) return;
+        if (!debugFreeSteer) {
+            debugFreeSteer = true;
+            candidateRoutes = Collections.emptyList();
+            lockedRouteIdx = -1;
+            lockedRouteAlongM = 0.0;
+            routeLostStreak = 0;
+        }
+        debugHeadingDeg = ((debugHeadingDeg + deltaDeg) % 360f + 360f) % 360f;
+        debugLastEvalMs = 0L;
+        evaluateDebugStepNow();
+    }
+
     static void adjustDebugNavSpeed(float deltaKmh) {
         debugSpeedKmh = Math.max(30f, Math.min(180f, debugSpeedKmh + deltaKmh));
     }
 
     static void cycleDebugNavScenario() {
         if (!debugNavActive) return;
-        debugNavScenarioIdx = (debugNavScenarioIdx + 1) & 3;
-        rebuildDebugNavScenario(true);
+        debugNavScenarioIdx = (debugNavScenarioIdx + 1) & 1;
+        debugFreeSteer = false;
+        rebuildDebugNavScenario();
         invalidateAndRefreshMapPins();
     }
 
-    private static void rebuildDebugNavScenario(boolean keepUserOrigin) {
+    static void jumpToNextDebugTrap() {
+        if (!debugNavActive || debugRoute == null || debugRouteTraps.isEmpty()) return;
+        int idx = debugNextJumpIdx % debugRouteTraps.size();
+        debugNextJumpIdx = (idx + 1) % debugRouteTraps.size();
+        MobileCamera target = debugRouteTraps.get(idx);
+        RouteProjection proj = debugRoute.projectAhead(target.lat, target.lng, 0.0, debugRoute.totalLengthM);
+        if (proj != null) {
+            double jumpAlong = proj.alongM - 560.0;
+            if (jumpAlong < 0.0) jumpAlong += debugRoute.totalLengthM;
+            debugAlongM = jumpAlong % debugRoute.totalLengthM;
+        }
+        debugFreeSteer = false;
+        debugNavPaused = false;
+        candidateRoutes = Collections.singletonList(debugRoute);
+        candidateRoutesFromSession = true;
+        lockedRouteIdx = 0;
+        lockedRouteAlongM = debugAlongM;
+        routeLostStreak = 0;
+        approaches.clear();
+        audioAlerted.remove(target.id);
+        resetActiveNavAlert();
+        debugLastStepMs = SystemClock.elapsedRealtime();
+        debugLastEvalMs = 0L;
+        syncDebugCarFromRoute();
+        evaluateDebugStepNow();
+        invalidateAndRefreshMapPins();
+    }
+
+    private static void rebuildDebugNavScenario() {
         long nowWall = System.currentTimeMillis();
         double originLat = !Double.isNaN(debugStartLat) ? debugStartLat : 52.52000;
         double originLng = !Double.isNaN(debugStartLng) ? debugStartLng : 13.40500;
-        if (!keepUserOrigin) {
-            debugStartLat = originLat;
-            debugStartLng = originLng;
-        }
+        debugStartLat = originLat;
+        debugStartLng = originLng;
 
-        MobileCamera realNearest = null;
-        if (debugNavScenarioIdx == 0 && !BlitzerApiClient.cached.isEmpty()) {
-            double bestD = 3_500.0;
-            for (int i = 0; i < BlitzerApiClient.cached.size(); i++) {
-                MobileCamera c = BlitzerApiClient.cached.get(i);
+        approaches.clear();
+        audioAlerted.clear();
+        resetActiveNavAlert();
+
+        List<MobileCamera> livePicked = new ArrayList<>(3);
+        if (debugNavScenarioIdx == 0) {
+            List<MobileCamera> allLive = BlitzerApiClient.withLiveExternalSources(
+                    BlitzerApiClient.cached, originLat, originLng);
+            for (int i = 0; i < allLive.size(); i++) {
+                MobileCamera c = allLive.get(i);
                 double d = distMeters(originLat, originLng, c.lat, c.lng);
-                if (d >= 180.0 && d <= bestD) {
-                    bestD = d;
-                    realNearest = c;
+                if (d < 80.0 || d > 8_000.0) continue;
+                livePicked.add(c);
+            }
+            if (livePicked.size() > 1) {
+                for (int i = 0; i < livePicked.size() - 1; i++) {
+                    for (int j = i + 1; j < livePicked.size(); j++) {
+                        double di = distMeters(originLat, originLng, livePicked.get(i).lat, livePicked.get(i).lng);
+                        double dj = distMeters(originLat, originLng, livePicked.get(j).lat, livePicked.get(j).lng);
+                        if (dj < di) {
+                            MobileCamera tmp = livePicked.get(i);
+                            livePicked.set(i, livePicked.get(j));
+                            livePicked.set(j, tmp);
+                        }
+                    }
                 }
             }
-        }
-
-        if (realNearest != null) {
-            double d = distMeters(originLat, originLng, realNearest.lat, realNearest.lng);
-            debugHeadingDeg = (float) bearingDeg(originLat, originLng, realNearest.lat, realNearest.lng);
-            debugInitialDistM = Math.min(820.0, Math.max(420.0, d));
-            double[] startPt = offsetGeo(realNearest.lat, realNearest.lng, (debugHeadingDeg + 180.0) % 360.0, debugInitialDistM);
-            debugStartLat = startPt[0];
-            debugStartLng = startPt[1];
-            debugPrimaryCam = realNearest;
-        } else {
-            debugInitialDistM = 740.0;
-            int kind;
-            String vmax;
-            int kmh;
-            int confs;
-            String street;
-            if (debugNavScenarioIdx == 2) {
-                kind = KIND_TRAILER;
-                vmax = "70 km/h";
-                kmh = 70;
-                confs = 9;
-                street = "Test Ring Road (Trailer)";
-            } else if (debugNavScenarioIdx == 3) {
-                kind = KIND_FIXED_SPEED;
-                vmax = "100 km/h";
-                kmh = 100;
-                confs = 12;
-                street = "Test Autobahn A100";
-            } else {
-                kind = KIND_MOBILE_SPEED;
-                vmax = "50 km/h";
-                kmh = 50;
-                confs = 4;
-                street = "Test Main St (Mobile)";
+            if (livePicked.size() > 3) {
+                livePicked = new ArrayList<>(livePicked.subList(0, 3));
             }
-            double[] pPos = offsetGeo(debugStartLat, debugStartLng, debugHeadingDeg, debugInitialDistM);
-            debugPrimaryCam = new MobileCamera(
-                    "debug:primary:" + debugNavScenarioIdx,
-                    pPos[0], pPos[1], kind, vmax, kmh, street, confs,
-                    nowWall - 7 * 60_000L, nowWall - 2 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
         }
 
-        double[] secPos = offsetGeo(debugStartLat, debugStartLng, debugHeadingDeg, debugInitialDistM + 480.0);
-        debugSecondaryCam = new MobileCamera(
-                "debug:secondary",
-                secPos[0], secPos[1], KIND_TRAILER, "70 km/h", 70, "Next trap ahead", 6,
-                nowWall - 15 * 60_000L, nowWall - 5 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
+        if (!livePicked.isEmpty()) {
+            debugUsingLiveTraps = true;
+            debugDemoCams = Collections.emptyList();
+            debugRouteTraps = livePicked;
 
-        debugRemainingM = debugInitialDistM;
-        debugPassedShown = false;
+            // Build a smooth route starting 620 m before the first live trap and extending 220 m past the last
+            MobileCamera first = livePicked.get(0);
+            double approachBrg = bearingDeg(originLat, originLng, first.lat, first.lng);
+            double[] leadStart = offsetGeo(first.lat, first.lng, (approachBrg + 180.0) % 360.0, 620.0);
+            MobileCamera last = livePicked.get(livePicked.size() - 1);
+            double exitBrg = livePicked.size() >= 2
+                    ? bearingDeg(livePicked.get(livePicked.size() - 2).lat, livePicked.get(livePicked.size() - 2).lng, last.lat, last.lng)
+                    : approachBrg;
+            double[] exitPt = offsetGeo(last.lat, last.lng, exitBrg, 240.0);
+
+            int wpCount = 2 + livePicked.size();
+            double[] pts = new double[wpCount * 2];
+            pts[0] = leadStart[0];
+            pts[1] = leadStart[1];
+            for (int i = 0; i < livePicked.size(); i++) {
+                pts[(i + 1) * 2] = livePicked.get(i).lat;
+                pts[(i + 1) * 2 + 1] = livePicked.get(i).lng;
+            }
+            pts[(wpCount - 1) * 2] = exitPt[0];
+            pts[(wpCount - 1) * 2 + 1] = exitPt[1];
+            debugRoute = RouteGeometry.fromPolyline(pts);
+            debugPrimaryCam = livePicked.get(0);
+            debugSecondaryCam = livePicked.size() > 1 ? livePicked.get(1) : null;
+        } else {
+            // Mixed demo rectangular circuit with 90° turns + 4 trap types + 1 off-route decoy (48 m aside)
+            debugUsingLiveTraps = false;
+            double brg0 = debugHeadingDeg;
+            double[] c0 = offsetGeo(originLat, originLng, brg0, 0.0);
+            double[] c1 = offsetGeo(c0[0], c0[1], brg0, 860.0);
+            double[] c2 = offsetGeo(c1[0], c1[1], (brg0 + 90.0) % 360.0, 740.0);
+            double[] c3 = offsetGeo(c2[0], c2[1], (brg0 + 180.0) % 360.0, 860.0);
+            double[] pts = new double[]{
+                    c0[0], c0[1],
+                    c1[0], c1[1],
+                    c2[0], c2[1],
+                    c3[0], c3[1],
+                    c0[0], c0[1]
+            };
+            debugRoute = RouteGeometry.fromPolyline(pts);
+
+            double[] pMobile = offsetGeo(c0[0], c0[1], brg0, 560.0);
+            double[] pDecoyBase = offsetGeo(c0[0], c0[1], brg0, 340.0);
+            double[] pDecoy = offsetGeo(pDecoyBase[0], pDecoyBase[1], (brg0 + 90.0) % 360.0, 48.0);
+            double[] pTrailer = offsetGeo(c1[0], c1[1], (brg0 + 90.0) % 360.0, 430.0);
+            double[] pFixed = offsetGeo(c2[0], c2[1], (brg0 + 180.0) % 360.0, 460.0);
+            double[] pRedlight = offsetGeo(c3[0], c3[1], (brg0 + 270.0) % 360.0, 410.0);
+
+            MobileCamera mCam = new MobileCamera("debug:mobile", pMobile[0], pMobile[1],
+                    KIND_MOBILE_SPEED, "50 km/h", 50, "Test Hauptstra\u00DFe", 4,
+                    nowWall - 6 * 60_000L, nowWall - 2 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
+            MobileCamera dCam = new MobileCamera("debug:decoy", pDecoy[0], pDecoy[1],
+                    KIND_MOBILE_SPEED, "30 km/h", 30, I18n.tr("Off-route side street", "Nebenstra\u00DFe (abseits)"), 3,
+                    nowWall - 9 * 60_000L, nowWall - 3 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
+            MobileCamera tCam = new MobileCamera("debug:trailer", pTrailer[0], pTrailer[1],
+                    KIND_TRAILER, "70 km/h", 70, "Test Ringstra\u00DFe", 9,
+                    nowWall - 18 * 60_000L, nowWall - 4 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
+            MobileCamera fCam = new MobileCamera("debug:fixed", pFixed[0], pFixed[1],
+                    KIND_FIXED_SPEED, "100 km/h", 100, "Test A100", 12,
+                    nowWall - 60 * 60_000L, nowWall - 10 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
+            MobileCamera rCam = new MobileCamera("debug:redlight", pRedlight[0], pRedlight[1],
+                    KIND_MOBILE_REDLIGHT, "50 km/h", 50, "Test Kreuzung", 5,
+                    nowWall - 12 * 60_000L, nowWall - 3 * 60_000L, "Simulation", ORIGIN_BLITZER, nowWall);
+
+            List<MobileCamera> onRouteList = new ArrayList<>(4);
+            onRouteList.add(mCam);
+            onRouteList.add(tCam);
+            onRouteList.add(fCam);
+            onRouteList.add(rCam);
+            debugRouteTraps = onRouteList;
+
+            List<MobileCamera> allDemo = new ArrayList<>(5);
+            allDemo.add(mCam);
+            allDemo.add(dCam);
+            allDemo.add(tCam);
+            allDemo.add(fCam);
+            allDemo.add(rCam);
+            debugDemoCams = allDemo;
+            debugPrimaryCam = mCam;
+            debugSecondaryCam = tCam;
+        }
+
+        debugAlongM = 0.0;
+        debugNextJumpIdx = 1 % Math.max(1, debugRouteTraps.size());
+        debugInitialDistM = 1000.0;
+        if (debugRoute != null) {
+            candidateRoutes = Collections.singletonList(debugRoute);
+            candidateRoutesFromSession = true;
+        } else {
+            candidateRoutes = Collections.emptyList();
+        }
+        lockedRouteIdx = debugRoute != null ? 0 : -1;
+        lockedRouteAlongM = 0.0;
+        routeLostStreak = 0;
         debugLastStepMs = SystemClock.elapsedRealtime();
-        stepDebugNavPosition();
+        debugLastEvalMs = 0L;
+        syncDebugCarFromRoute();
+        evaluateDebugStepNow();
+    }
 
-        Chime.mobileCamera(true);
-        MobileCameraOverlay.triggerRedFlash();
-        MobileCameraOverlay.showOrUpdateNavAlert(debugPrimaryCam, debugRemainingM, true, false);
+    private static void syncDebugCarFromRoute() {
+        RouteGeometry rg = debugRoute;
+        if (rg == null || rg.totalLengthM <= 1.0) {
+            debugUserLat = debugStartLat;
+            debugUserLng = debugStartLng;
+            return;
+        }
+        double clamped = Math.max(0.0, Math.min(rg.totalLengthM - 1.0, debugAlongM));
+        double[] pos = rg.pointAtAlong(clamped);
+        if (pos != null) {
+            debugUserLat = pos[0];
+            debugUserLng = pos[1];
+        }
+        double[] ahead = rg.pointAtAlong(Math.min(rg.totalLengthM, clamped + 18.0));
+        if (pos != null && ahead != null && distMeters(pos[0], pos[1], ahead[0], ahead[1]) >= 2.0) {
+            debugHeadingDeg = (float) bearingDeg(pos[0], pos[1], ahead[0], ahead[1]);
+        }
     }
 
     static void stepDebugNavSimulation() {
@@ -4323,88 +4587,112 @@ public final class MobileSpeedCameras {
         long dtMs = Math.max(0L, Math.min(200L, now - debugLastStepMs));
         debugLastStepMs = now;
 
-        if (!debugNavPaused) {
+        if (!debugNavPaused && dtMs > 0L) {
             double speedMs = debugSpeedKmh / 3.6;
-            debugRemainingM -= speedMs * (dtMs / 1000.0);
-            boolean exactFixed = isExactStationaryCamera(debugPrimaryCam);
-            double loopThreshold = exactFixed ? -65.0 : -110.0;
-            if (debugRemainingM <= loopThreshold) {
-                // Auto-loop approach smoothly for continuous visual inspection
-                debugRemainingM = debugInitialDistM;
-                debugPassedShown = false;
-                Chime.mobileCamera(true);
-                MobileCameraOverlay.triggerRedFlash();
-                MobileCameraOverlay.showOrUpdateNavAlert(debugPrimaryCam, debugRemainingM, true, false);
-            } else if (debugRemainingM <= 0.0) {
-                if (exactFixed) {
-                    if (!debugPassedShown) {
-                        debugPassedShown = true;
-                        MobileCameraOverlay.showOrUpdateNavAlert(debugPrimaryCam, 0.0, true, true);
-                    }
-                } else {
-                    MobileCameraOverlay.showOrUpdateNavAlert(
-                            debugPrimaryCam, Math.max(10.0, Math.abs(debugRemainingM)), true, false);
-                }
+            double stepM = speedMs * (dtMs / 1000.0);
+            if (debugFreeSteer || debugRoute == null) {
+                double[] next = offsetGeo(debugUserLat, debugUserLng, debugHeadingDeg, stepM);
+                debugUserLat = next[0];
+                debugUserLng = next[1];
             } else {
-                MobileCameraOverlay.showOrUpdateNavAlert(debugPrimaryCam, debugRemainingM, true, false);
+                debugAlongM += stepM;
+                if (debugAlongM >= debugRoute.totalLengthM - 1.0) {
+                    debugAlongM = 0.0;
+                    approaches.clear();
+                    audioAlerted.clear();
+                    lockedRouteAlongM = 0.0;
+                    resetActiveNavAlert();
+                }
+                syncDebugCarFromRoute();
             }
         }
-        stepDebugNavPosition();
+
+        if (debugLastEvalMs == 0L || (now - debugLastEvalMs) >= 180L) {
+            debugLastEvalMs = now;
+            evaluateDebugStepNow();
+        }
     }
 
-    private static void stepDebugNavPosition() {
-        MobileCamera cam = debugPrimaryCam;
-        if (cam == null) return;
-        double traveledM = debugInitialDistM - debugRemainingM;
-        double[] pos = offsetGeo(debugStartLat, debugStartLng, debugHeadingDeg, traveledM);
-        debugUserLat = pos[0];
-        debugUserLng = pos[1];
+    private static void evaluateDebugStepNow() {
+        if (!debugNavActive || Double.isNaN(debugUserLat) || Double.isNaN(debugUserLng)) return;
+        float speedMs = debugNavPaused ? 0f : (debugSpeedKmh / 3.6f);
+        Location simLoc = new Location("debug-drive");
+        simLoc.setLatitude(debugUserLat);
+        simLoc.setLongitude(debugUserLng);
+        simLoc.setSpeed(speedMs);
+        simLoc.setBearing(debugHeadingDeg);
+        simLoc.setAccuracy(4.0f);
+        simLoc.setTime(System.currentTimeMillis());
+        simLoc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+
+        lastLocation = simLoc;
+        currentHeading = debugHeadingDeg;
+        currentSpeedMs = speedMs;
+        evaluateNavigationWarning(simLoc, debugSpeedKmh / 3.6f, debugHeadingDeg);
     }
 
     static MapViewport readDebugNavViewport(int w, int h, float density) {
         double uLat = Double.isNaN(debugUserLat) ? debugStartLat : debugUserLat;
         double uLng = Double.isNaN(debugUserLng) ? debugStartLng : debugUserLng;
-        // Look slightly ahead of vehicle along heading (matching Google Maps tilted 3D nav camera)
         double[] camTarget = offsetGeo(uLat, uLng, debugHeadingDeg, 75.0);
-        return new MapViewport(camTarget[0], camTarget[1], 17.0f, debugHeadingDeg, 54.0f, w, h, density, true, "debugSim");
+        return new MapViewport(camTarget[0], camTarget[1], 16.4f, debugHeadingDeg, 52.0f, w, h, density, true, "debugSim");
     }
 
     private static List<NavRoadMarker> debugNavUpcomingMarkers(int maxCount) {
-        if (!debugNavActive || debugPrimaryCam == null || maxCount <= 0) return Collections.emptyList();
-        boolean exactFixed = isExactStationaryCamera(debugPrimaryCam);
-        List<NavRoadMarker> out = new ArrayList<>(2);
-        if (debugRemainingM > (exactFixed ? -12.0 : -95.0)) {
-            out.add(new NavRoadMarker(debugPrimaryCam, Math.max(0.0, debugRemainingM), true));
+        if (!debugNavActive || maxCount <= 0) return Collections.emptyList();
+        double uLat = Double.isNaN(debugUserLat) ? debugStartLat : debugUserLat;
+        double uLng = Double.isNaN(debugUserLng) ? debugStartLng : debugUserLng;
+        List<MobileCamera> snap = getDebugEvaluationSnapshot(uLat, uLng);
+        if (snap.isEmpty()) return Collections.emptyList();
+        List<NavRoadMarker> out = new ArrayList<>(Math.min(maxCount, snap.size()));
+        MobileCamera active = activeWarnCam;
+        if (active != null && activeWarnPassedAtElapsed == 0L) {
+            out.add(new NavRoadMarker(active, Math.max(0.0, activeWarnLastDistM), true));
         }
-        if (debugSecondaryCam != null && out.size() < maxCount) {
-            out.add(new NavRoadMarker(debugSecondaryCam, Math.max(40.0, debugRemainingM + 480.0), false));
+        for (int i = 0; i < snap.size() && out.size() < maxCount; i++) {
+            MobileCamera c = snap.get(i);
+            if (active != null && active.id.equals(c.id)) continue;
+            double d = distMeters(uLat, uLng, c.lat, c.lng);
+            if (d > 2_200.0) continue;
+            boolean onRoute = !debugFreeSteer && !"debug:decoy".equals(c.id);
+            out.add(new NavRoadMarker(c, d, onRoute));
         }
         return out;
     }
 
     static String debugNavStatusLine() {
         if (!debugNavActive) return "";
-        boolean exactFixed = isExactStationaryCamera(debugPrimaryCam);
-        String mode = debugPrimaryCam != null && !debugPrimaryCam.id.startsWith("debug:")
-                ? I18n.tr("Live trap", "Live-Blitzer")
-                : shortKindTag(debugPrimaryCam);
-        String distStr;
-        if (exactFixed && debugRemainingM <= 0.0) {
-            distStr = I18n.tr("Passed", "Vorbei");
+        String src = debugUsingLiveTraps
+                ? I18n.tr("Live", "Echt")
+                : I18n.tr("Demo", "Demo");
+        String steer = debugFreeSteer
+                ? I18n.tr("FREE", "FREI")
+                : I18n.tr("AUTO", "AUTO");
+        MobileCamera active = activeWarnCam;
+        String alertPart;
+        if (active != null) {
+            if (activeWarnPassedAtElapsed > 0L) {
+                alertPart = I18n.tr("Passed", "Vorbei");
+            } else {
+                long m = Math.max(0L, Math.round(activeWarnLastDistM));
+                alertPart = shortKindTag(active) + " " + m + " m";
+            }
         } else {
-            long meters = Math.max(10L, Math.round(Math.abs(debugRemainingM)));
-            distStr = (exactFixed ? "" : "~") + meters + " m";
+            alertPart = I18n.tr("Scanning", "Aktiv");
         }
         return String.format(Locale.ROOT, "%s · %s · %s · %d km/h",
-                I18n.tr("Preview", "Vorschau"), mode, distStr, Math.round(debugSpeedKmh));
+                src, steer, alertPart, Math.round(debugSpeedKmh));
     }
 
     private static String shortKindTag(MobileCamera c) {
-        if (c == null) return I18n.tr("Simulated", "Simulation");
+        if (c == null) return I18n.tr("Trap", "Blitzer");
         switch (c.kind) {
             case KIND_TRAILER: return I18n.tr("Trailer", "Anh\u00E4nger");
-            case KIND_FIXED_SPEED: return I18n.tr("Fixed cam", "Fest");
-            default: return I18n.tr("Mobile trap", "Mobil");
+            case KIND_FIXED_SPEED: return I18n.tr("Fixed", "Fest");
+            case KIND_MOBILE_REDLIGHT: return I18n.tr("Red-light", "Ampel");
+            case KIND_MOBILE_DISTANCE: return I18n.tr("Distance", "Abstand");
+            case KIND_POLICE: return I18n.tr("Police", "Polizei");
+            default: return I18n.tr("Mobile", "Mobil");
         }
     }
 

@@ -536,7 +536,28 @@ def verify_regression_invariants(modules):
     check("https://lz4.overpass-api.de/api/interpreter" in api,
           "BlitzerApiClient.OVERPASS_SERVERS default lost production endpoints")
 
-    # Invariant 6: Check all test & shim Java files for balanced braces and valid cross-module references
+    # Invariant 6: Multi-layer pin-layer safety mechanism (anti-disable + LRU + watchdog + overlay failsafe)
+    overlay = modules["MobileCameraOverlay"]["stripped"]
+    m_ov = re.search(r"overrideShown\s*\([^)]*\)\s*\{(.*?)\n    \}", saved, re.S)
+    check(m_ov is not None, "SavedOnMap.overrideShown() not found")
+    if m_ov:
+        ov_body = m_ov.group(1)
+        check("keepGeneratorEnabledOnRoute()" in ov_body,
+              "REGRESSION: SavedOnMap.overrideShown() must block disable calls whenever keepGeneratorEnabledOnRoute() is true")
+    check("MAX_GENERATORS = 12;" in saved and "evictIdx" in saved,
+          "REGRESSION: SavedOnMap.trackGenerator() must preserve active generators with LRU eviction")
+    check("!route || !maps.isEmpty() || !mapsPlaces.containsKey(labels)" in saved,
+          "REGRESSION: SavedOnMap.withLocal() must not overwrite saved Maps places with an empty route list")
+    for token in ("runSafetyWatchdog()", "schedulePostTransitionVerify()", "isNativePinsFailsafeActive()"):
+        check(token in saved, f"REGRESSION: SavedOnMap missing safety mechanism '{token}'")
+    check("SavedOnMap.runSafetyWatchdog()" in overlay,
+          "REGRESSION: MobileCameraOverlay must invoke SavedOnMap.runSafetyWatchdog()")
+    check("SavedOnMap.isNativePinsFailsafeActive()" in overlay,
+          "REGRESSION: MobileCameraOverlay must engage overlay failsafe via SavedOnMap.isNativePinsFailsafeActive()")
+    check("SavedOnMap.schedulePostTransitionVerify()" in steer,
+          "REGRESSION: Steer must trigger SavedOnMap.schedulePostTransitionVerify() when closing routes/transit")
+
+    # Invariant 7: Check all test & shim Java files for balanced braces and valid cross-module references
     test_dir = os.path.join(ROOT, "extensions", "extension", "src", "test")
     for tf in sorted(glob.glob(os.path.join(test_dir, "**", "*.java"), recursive=True)):
         raw = open(tf, encoding="utf-8").read()

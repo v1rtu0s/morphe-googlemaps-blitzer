@@ -685,9 +685,9 @@ public final class CustomizationActivity extends Activity {
             sectionHeader(body, I18n.tr("Preview & diagnostics", "Vorschau & Diagnose"), true);
 
             LinearLayout testNavRow = rowBase(
-                    I18n.tr("Preview navigation alert", "Navigationswarnung testen"),
-                    I18n.tr("Run a simulated drive to preview the alert card, distance bar, and sound",
-                            "Simulierte Fahrt starten, um Warnkarte, Distanzleiste und Ton zu testen"));
+                    I18n.tr("Test drive (real alerts)", "Testfahrt (Echte Warnungen)"),
+                    I18n.tr("Drive around virtually with real Blitzer warning logic, steering, sound, and Android Auto",
+                            "Virtuell mit echter Blitzer-Warnlogik, Lenkung, Ton und Android Auto herumfahren"));
             testNavRow.setOnClickListener(v -> {
                 if (!MobileSpeedCameras.enabled(this)) {
                     MobileSpeedCameras.setEnabled(this, true);

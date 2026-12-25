@@ -37,7 +37,6 @@ final class TestHarness {
     private TestHarness() {}
 
     private static TestAppContext testApp;
-    private static final String[] PROD_OVERPASS_SERVERS = BlitzerApiClient.OVERPASS_SERVERS.clone();
 
     static TestAppContext ensureApp() {
         if (testApp == null) {
@@ -64,8 +63,9 @@ final class TestHarness {
         Toast.resetTestStats();
         I18n.resetForTest();
 
-        BlitzerApiClient.BLITZER_BASE = "https://www.blitzer.de";
-        BlitzerApiClient.OVERPASS_SERVERS = PROD_OVERPASS_SERVERS.clone();
+        // Keep unit tests isolated from live internet endpoints unless a test binds a loopback mock.
+        BlitzerApiClient.BLITZER_BASE = "http://127.0.0.1:1";
+        BlitzerApiClient.OVERPASS_SERVERS = new String[]{"http://127.0.0.1:1/api/interpreter"};
         BlitzerApiClient.cached = Collections.emptyList();
         BlitzerApiClient.fetchedLat = Double.NaN;
         BlitzerApiClient.fetchedLng = Double.NaN;
@@ -133,6 +133,7 @@ final class TestHarness {
         MapsCameraBridge.flushForNavTransition(false);
 
         SavedOnMap.clearRouteDrawn();
+        SavedOnMap.resetWatchdogForTest();
         Looper.drainMainLooper();
     }
 

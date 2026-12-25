@@ -25,6 +25,7 @@ final class RouteProjectionAndWarningTest {
         testBrowseKeepsAllLoadedPinsVisible();
         testPlaceSheetCoordinateResolution();
         testGermanLocalization();
+        testDebugDriveRunsRealPipelineAndRestoresState();
     }
 
     private static void testStrictRouteProjectionAndCornerOvershootRejection() {
@@ -381,5 +382,69 @@ final class RouteProjectionAndWarningTest {
                 "English WazeAlerts ago() after switch");
         TestHarness.assertEquals("2 minutes ago", WazeAlerts.ago(120_000L),
                 "English WazeAlerts ago() minutes after switch");
+    }
+
+    private static void testDebugDriveRunsRealPipelineAndRestoresState() {
+        TestHarness.resetAllState();
+        MobileSpeedCameras.ON = true;
+        MobileSpeedCameras.NAV = true;
+
+        // Seed real pre-test state to confirm stopDebugNav() restores everything cleanly
+        MobileSpeedCameras.RouteGeometry realRoute = MobileSpeedCameras.RouteGeometry.fromPolyline(
+                new double[]{48.1300, 11.5700, 48.1400, 11.5700});
+        MobileSpeedCameras.candidateRoutes = Collections.singletonList(realRoute);
+        MobileSpeedCameras.audioAlerted.put("real:cam", 12345L);
+        Location origLoc = TestHarness.makeLocation(48.1300, 11.5700, 10f, 0f);
+        MobileSpeedCameras.lastLocation = origLoc;
+        BlitzerApiClient.cached = Collections.emptyList();
+
+        // Start test drive with no cached traps -> auto-falls back to Mixed Demo loop
+        MobileSpeedCameras.startDebugNavAt(52.5200, 13.4050, 0f);
+        TestHarness.assertTrue(MobileSpeedCameras.isDebugNavActive(), "debug drive active");
+        TestHarness.assertFalse(MobileSpeedCameras.isDebugUsingLiveTraps(), "falls back to demo when no live traps nearby");
+        TestHarness.assertNotNull(MobileSpeedCameras.debugRouteGeometry(), "demo route geometry created");
+        TestHarness.assertEquals(0, BlitzerApiClient.cached.size(), "demo drive must never mutate BlitzerApiClient.cached");
+
+        // Real evaluateNavigationWarning() must lock onto the on-route mobile trap and ignore the 48m off-route decoy
+        TestHarness.assertNotNull(MobileSpeedCameras.activeWarnCam, "real pipeline fires on-route demo trap immediately");
+        TestHarness.assertEquals("debug:mobile", MobileSpeedCameras.activeWarnCam.id,
+                "must alert on-route mobile trap, not off-route decoy");
+        TestHarness.assertEquals("ON ROUTE", MobileSpeedCameras.activeNavAlertReason(),
+                "reason must come from real engine");
+
+        // Jump to next trap -> jumps ahead of trailer after the 90-degree turn and triggers real alert
+        MobileSpeedCameras.jumpToNextDebugTrap();
+        TestHarness.assertNotNull(MobileSpeedCameras.activeWarnCam, "jump triggers real warning for next trap");
+        TestHarness.assertEquals("debug:trailer", MobileSpeedCameras.activeWarnCam.id,
+                "jump should target trailer trap");
+
+        // Free-steer switches out of auto-route and rotates heading smoothly
+        float beforeHeading = MobileSpeedCameras.debugHeadingDeg();
+        MobileSpeedCameras.steerDebugNav(20f);
+        TestHarness.assertTrue(MobileSpeedCameras.isDebugFreeSteer(), "steerDebugNav enters free-steer mode");
+        TestHarness.assertTrue(MobileSpeedCameras.candidateRoutes.isEmpty(), "free-steer clears route lock");
+        double hDiff = Math.abs(((MobileSpeedCameras.debugHeadingDeg() - beforeHeading + 540f) % 360f) - 180f);
+        TestHarness.assertApprox(20.0, hDiff, 0.5, "steer delta heading applied");
+
+        // Exiting must cleanly restore real candidateRoutes, audioAlerted, and lastLocation
+        MobileSpeedCameras.stopDebugNav();
+        TestHarness.assertFalse(MobileSpeedCameras.isDebugNavActive(), "debug drive stopped");
+        TestHarness.assertNull(MobileSpeedCameras.activeWarnCam, "active warning cleared on exit");
+        TestHarness.assertEquals(1, MobileSpeedCameras.candidateRoutes.size(), "real route restored on exit");
+        TestHarness.assertTrue(MobileSpeedCameras.audioAlerted.containsKey("real:cam"), "real audio cooldown map restored");
+        TestHarness.assertApprox(48.1300, MobileSpeedCameras.lastLocation.getLatitude(), 0.0001,
+                "real lastLocation restored");
+
+        // With a live Blitzer trap nearby, startDebugNavAt prefers Live mode automatically
+        MobileSpeedCameras.MobileCamera liveTrap = TestHarness.makeCam(
+                "blz:live_nearby", 52.5250, 13.4050,
+                MobileSpeedCameras.KIND_MOBILE_SPEED, "50 km/h", 50, "Torstra\u00DFe", 5);
+        BlitzerApiClient.cached = Collections.singletonList(liveTrap);
+        MobileSpeedCameras.cycleDebugNavScenario(); // no-op when inactive
+        MobileSpeedCameras.startDebugNavAt(52.5200, 13.4050, 0f);
+        TestHarness.assertTrue(MobileSpeedCameras.isDebugUsingLiveTraps(), "uses nearby live trap automatically");
+        TestHarness.assertNotNull(MobileSpeedCameras.activeWarnCam, "live trap triggers real warning");
+        TestHarness.assertEquals("blz:live_nearby", MobileSpeedCameras.activeWarnCam.id, "alerted live trap id matches");
+        MobileSpeedCameras.stopDebugNav();
     }
 }
