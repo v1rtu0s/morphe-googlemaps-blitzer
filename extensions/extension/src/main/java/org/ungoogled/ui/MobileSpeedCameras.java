@@ -1418,6 +1418,16 @@ public final class MobileSpeedCameras {
         return RENDER_MODE == RENDER_OVERLAY;
     }
 
+    /**
+     * Always true during real active driving navigation when speed-trap display is enabled.
+     * Google Maps suppresses native PersonalPlaceLabelGenerator items inside Turn-by-Turn
+     * Navigation, so active navigation unconditionally renders NavRoadMarkersView directly
+     * over the map regardless of RENDER_NATIVE vs RENDER_OVERLAY.
+     */
+    static boolean isRealNavPinOverlayActive() {
+        return ON && (NAV || MAP) && navigating && !debugNavActive && !Steer.isNonDrivingNavSuppressed();
+    }
+
     static float overlayMarkerScale() {
         int idx = Math.max(0, Math.min(OVERLAY_MARKER_SCALES.length - 1, MARKER_SIZE));
         return OVERLAY_MARKER_SCALES[idx];
@@ -2805,7 +2815,7 @@ public final class MobileSpeedCameras {
                 }
             }
             double distM = distMeters(lat, lng, cam.lat, cam.lng);
-            if (distM <= 8_000.0) {
+            if (distM <= 20_000.0) {
                 nearbyFallback.add(cam);
             }
         }
@@ -3956,7 +3966,7 @@ public final class MobileSpeedCameras {
         if (debugNavActive) {
             return debugNavUpcomingMarkers(maxCount);
         }
-        if (!ON || !NAV || !navigating || maxCount <= 0 || Steer.isNonDrivingNavSuppressed()) {
+        if (!ON || (!NAV && !MAP) || !navigating || maxCount <= 0 || Steer.isNonDrivingNavSuppressed()) {
             return Collections.emptyList();
         }
 

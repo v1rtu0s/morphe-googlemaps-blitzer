@@ -556,6 +556,20 @@ def verify_regression_invariants(modules):
           "REGRESSION: MobileCameraOverlay must engage overlay failsafe via SavedOnMap.isNativePinsFailsafeActive()")
     check("SavedOnMap.schedulePostTransitionVerify()" in steer,
           "REGRESSION: Steer must trigger SavedOnMap.schedulePostTransitionVerify() when closing routes/transit")
+    check("isRealNavPinOverlayActive" in modules["MobileSpeedCameras"]["methods"],
+          "REGRESSION: MobileSpeedCameras.isRealNavPinOverlayActive() not found")
+    check(overlay.count("MobileSpeedCameras.isRealNavPinOverlayActive()") >= 2,
+          "REGRESSION: MobileCameraOverlay must check MobileSpeedCameras.isRealNavPinOverlayActive() in syncNavViews() and syncMinModeNavViews()")
+    m_mode_active = re.search(r"private boolean isModeActive\s*\(\s*\)\s*\{([^}]*(?:\{[^}]*\}[^}]*)*)\}", overlay, re.S)
+    check(m_mode_active is not None, "NavRoadMarkersView.isModeActive() not found")
+    if m_mode_active:
+        ma_body = m_mode_active.group(1)
+        check("MobileSpeedCameras.isNavigating()" in ma_body and "MobileSpeedCameras.NAV || MobileSpeedCameras.MAP" in ma_body,
+              "REGRESSION: NavRoadMarkersView.isModeActive() must stay active during driving nav for NAV or MAP regardless of RENDER_MODE")
+    check(overlay.count("SavedOnMap.runSafetyWatchdog()") >= 2,
+          "REGRESSION: MobileCameraOverlay must call SavedOnMap.runSafetyWatchdog() in both browse and active navigation")
+    check("MobileSpeedCameras.isRealNavPinOverlayActive()" in saved,
+          "REGRESSION: SavedOnMap must coordinate with MobileSpeedCameras.isRealNavPinOverlayActive()")
 
     # Invariant 7: Check all test & shim Java files for balanced braces and valid cross-module references
     test_dir = os.path.join(ROOT, "extensions", "extension", "src", "test")

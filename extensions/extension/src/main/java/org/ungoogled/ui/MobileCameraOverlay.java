@@ -242,7 +242,10 @@ final class MobileCameraOverlay {
         MAIN.removeCallbacks(SPOTLIGHT_EXPIRE);
         spotlightOpen = false;
         resetNavLayoutStability();
+        lastAppliedMarkerClipH = Integer.MIN_VALUE;
+        lastAppliedMarkerClipTop = Integer.MIN_VALUE;
         if (navRoadMarkersView != null) {
+            navRoadMarkersView.setClipBounds(null);
             navRoadMarkersView.clearMarkersNow();
         }
         syncUiNow();
@@ -262,6 +265,8 @@ final class MobileCameraOverlay {
         redFlashStartElapsed = 0L;
         dismissedAlertId = null;
         resetNavLayoutStability();
+        lastAppliedMarkerClipH = Integer.MIN_VALUE;
+        lastAppliedMarkerClipTop = Integer.MIN_VALUE;
         clearNavAlertOnMain();
         detachNavViews();
         if (spotlightView != null) {
@@ -840,7 +845,8 @@ final class MobileCameraOverlay {
     }
 
     private static void syncNavViews() {
-        if (!MobileSpeedCameras.ON || !MobileSpeedCameras.NAV || !MobileSpeedCameras.isNavOrDebugActive()
+        if (!MobileSpeedCameras.ON || (!MobileSpeedCameras.NAV && !MobileSpeedCameras.MAP)
+                || !MobileSpeedCameras.isNavOrDebugActive()
                 || Steer.isNonDrivingNavSuppressed()) {
             detachNavViews();
             return;
@@ -936,11 +942,18 @@ final class MobileCameraOverlay {
                 detachView(debugSimRoadView);
                 debugSimRoadView = null;
             }
+            long nowWd = SystemClock.elapsedRealtime();
+            if ((nowWd - lastDisabledGenRefreshElapsed) >= 1_500L) {
+                lastDisabledGenRefreshElapsed = nowWd;
+                SavedOnMap.runSafetyWatchdog();
+            }
             SavedOnMap.refreshIfEmptyInNav();
             if (!(liveSheetTopScreenY >= 0 && liveSheetTopScreenY <= Math.round(dh * 0.14f))) {
                 MobileSpeedCameras.maybeAutoPrefetchViewport(decor);
             }
-            if (MobileSpeedCameras.useOverlayMarkers() || SavedOnMap.isNativePinsFailsafeActive()) {
+            if (MobileSpeedCameras.useOverlayMarkers()
+                    || SavedOnMap.isNativePinsFailsafeActive()
+                    || MobileSpeedCameras.isRealNavPinOverlayActive()) {
                 if (navRoadMarkersView != null && navRoadMarkersView.getParent() != decor) {
                     navRoadMarkersView.stopFrames();
                     detachView(navRoadMarkersView);
@@ -977,7 +990,7 @@ final class MobileCameraOverlay {
         }
 
         // 2. Fixed-Geometry Top Speed Trap Warning Banner HUD + Vertical Approach Distance Rail
-        if (activeAlertCam != null) {
+        if (MobileSpeedCameras.NAV && activeAlertCam != null) {
             if (navAlertView != null && navAlertView.getParent() != decor) {
                 navAlertView.stopFrames();
                 detachView(navAlertView);
@@ -1225,7 +1238,9 @@ final class MobileCameraOverlay {
 
         // 1. Monochrome 1 Hz on-road speed trap pins over MinMode's B&W road map (Overlay mode only)
         // Inserted below gesture_detector_view (last child) so tapping anywhere still exits to full nav.
-        if (MobileSpeedCameras.useOverlayMarkers() || SavedOnMap.isNativePinsFailsafeActive()) {
+        if (MobileSpeedCameras.useOverlayMarkers()
+                || SavedOnMap.isNativePinsFailsafeActive()
+                || MobileSpeedCameras.isRealNavPinOverlayActive()) {
             if (navRoadMarkersView != null && navRoadMarkersView.getParent() != host) {
                 navRoadMarkersView.stopFrames();
                 detachView(navRoadMarkersView);
@@ -3472,9 +3487,11 @@ final class MobileCameraOverlay {
         }
 
         private boolean isModeActive() {
-            if (!MobileSpeedCameras.ON || MobileSpeedCameras.isDebugNavActive()
-                    || (!MobileSpeedCameras.useOverlayMarkers() && !SavedOnMap.isNativePinsFailsafeActive())) return false;
-            if (MobileSpeedCameras.isNavigating()) return MobileSpeedCameras.NAV && !Steer.isNonDrivingNavSuppressed();
+            if (!MobileSpeedCameras.ON || MobileSpeedCameras.isDebugNavActive()) return false;
+            if (MobileSpeedCameras.isNavigating()) {
+                return (MobileSpeedCameras.NAV || MobileSpeedCameras.MAP) && !Steer.isNonDrivingNavSuppressed();
+            }
+            if (!MobileSpeedCameras.useOverlayMarkers() && !SavedOnMap.isNativePinsFailsafeActive()) return false;
             return MobileSpeedCameras.WATCHER
                     || MobileSpeedCameras.MAP
                     || (Steer.sessionOpen() && MobileSpeedCameras.NAV)

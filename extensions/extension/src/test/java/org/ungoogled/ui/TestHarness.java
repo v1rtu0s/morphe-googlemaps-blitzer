@@ -134,7 +134,9 @@ final class TestHarness {
 
         SavedOnMap.clearRouteDrawn();
         SavedOnMap.resetWatchdogForTest();
+        MobileSpeedCameras.ON = false;
         Looper.drainMainLooper();
+        MobileSpeedCameras.ON = true;
     }
 
     static Location makeLocation(double lat, double lng, float speedMs, float bearingDeg) {

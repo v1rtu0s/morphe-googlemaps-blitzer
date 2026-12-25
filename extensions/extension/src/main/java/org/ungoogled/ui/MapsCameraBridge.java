@@ -2060,7 +2060,11 @@ final class MapsCameraBridge {
         double baseLng = l != null ? l.getLongitude() : MobileSpeedCameras.fetchedLngSnapshot();
         if (!Double.isNaN(baseLat) && !Double.isNaN(baseLng)) {
             float fallbackZoom = computeAdaptiveFallbackZoom(baseLat, baseLng, w, h, density);
-            return new MobileSpeedCameras.MapViewport(baseLat, baseLng, fallbackZoom, 0f, 0f, w, h, density, false);
+            float fallbackBearing = MobileSpeedCameras.isNavOrDebugActive()
+                    ? MobileSpeedCameras.currentHeadingSnapshot()
+                    : lastLiveCamBearing;
+            float fallbackTilt = lastLiveCamTilt > 0f ? lastLiveCamTilt : 0f;
+            return new MobileSpeedCameras.MapViewport(baseLat, baseLng, fallbackZoom, fallbackBearing, fallbackTilt, w, h, density, false);
         }
         return null;
     }
