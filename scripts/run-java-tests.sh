@@ -20,9 +20,13 @@ if [[ -z "${JAVA_HOME:-}" ]] || [[ ! -x "${JAVA_HOME}/bin/javac" ]]; then
     echo "[setup] Bootstrapping JDK 21 & android_compile.jar into $TC_DIR..."
     mkdir -p "$TC_DIR/jdk21"
     if [[ ! -x "$TC_DIR/jdk21/bin/javac" ]]; then
-      curl -fsSL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse" \
-        | tar -xz -C "$TC_DIR/jdk21" --strip-components=1 \
-            --exclude='*/jmods/*' --exclude='*/lib/src.zip' --exclude='*/man/*' --exclude='*/demo/*' --exclude='*/include/*'
+      if ! curl -fsSL "https://corretto.aws/downloads/latest/amazon-corretto-21-x64-linux-jdk.tar.gz" -o "$TC_DIR/jdk21.tar.gz"; then
+        echo "[setup] Corretto download failed, falling back to Microsoft Build of OpenJDK 21..."
+        curl -fsSL "https://aka.ms/download-jdk/microsoft-jdk-21-linux-x64.tar.gz" -o "$TC_DIR/jdk21.tar.gz"
+      fi
+      tar -xzf "$TC_DIR/jdk21.tar.gz" -C "$TC_DIR/jdk21" --strip-components=1 \
+          --exclude='*/jmods/*' --exclude='*/lib/src.zip' --exclude='*/man/*' --exclude='*/demo/*' --exclude='*/include/*'
+      rm -f "$TC_DIR/jdk21.tar.gz"
     fi
     if [[ ! -f "$TC_DIR/android_compile.jar" ]]; then
       curl -fsSL "https://dl.google.com/android/repository/platform-35_r02.zip" -o "$TC_DIR/plat.zip"
