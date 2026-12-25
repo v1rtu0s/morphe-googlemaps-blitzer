@@ -591,9 +591,7 @@ final class MobileCameraOverlay {
         }
 
         // Hide all overlays only when typing into an input field (Search / Origin / Destination) or during Offline Area Picker
-        boolean suppressAll = (decor.findFocus() instanceof EditText)
-                || decor.findViewWithTag(PickerOverlay.TAG) != null
-                || decor.findViewWithTag("ua_picker_overlay") != null;
+        boolean suppressAll = isInputOrPickerActive(decor);
         if (suppressAll) {
             stopSheetCoverWatch();
             lastPlaceSheetPatchTopY = -1;
@@ -638,9 +636,14 @@ final class MobileCameraOverlay {
             } else {
                 updateFabMarginsIfBoundsChanged(a, decor, fabView);
             }
-            // Hide button if an expanded bottom/place sheet slides up over it
-            covered = isCoveredBySheet(decor, fabView);
-            fabView.setVisibility(covered ? View.GONE : View.VISIBLE);
+            // Hide button immediately if any bottom sheet, Settings page, account menu, or scrim covers it
+            covered = !fabView.dragging && isFabObscuredByOverlay(decor, fabView);
+            if (covered) {
+                fabView.stopFrames();
+                fabView.setVisibility(View.GONE);
+            } else {
+                fabView.setVisibility(View.VISIBLE);
+            }
         } else if (fabView != null) {
             if (inRoutePreview) {
                 fabView.stopFrames();
@@ -729,7 +732,9 @@ final class MobileCameraOverlay {
                 decor.addView(spotlightView, slp);
             }
             decor.bringChildToFront(spotlightView);
-            if (fabView != null) decor.bringChildToFront(fabView);
+            if (fabView != null && !covered && fabView.getVisibility() == View.VISIBLE) {
+                decor.bringChildToFront(fabView);
+            }
             spotlightView.setVisibility(View.VISIBLE);
             spotlightView.startFrames();
         } else if (spotlightView != null) {
@@ -737,11 +742,11 @@ final class MobileCameraOverlay {
             detachView(spotlightView);
             spotlightView = null;
             lastAppliedSpotlightClipH = Integer.MIN_VALUE;
-        } else if (fabView != null && !inRoutePreview) {
+        } else if (fabView != null && !inRoutePreview && !covered && fabView.getVisibility() == View.VISIBLE) {
             decor.bringChildToFront(fabView);
         }
 
-        if (navRoadMarkersView != null || spotlightView != null) {
+        if (navRoadMarkersView != null || spotlightView != null || fabView != null) {
             ensureSheetCoverWatch(decor, false);
         } else {
             stopSheetCoverWatch();
@@ -1524,6 +1529,10 @@ final class MobileCameraOverlay {
     private static final int[] CAND_BOT = new int[28];
     private static final int[] CAND_VIS_W = new int[28];
     private static final int[] CAND_H = new int[28];
+    private static final int[] FAB_FACE_RECT = new int[4];
+    private static final View[] FAB_MAP_ANCESTORS = new View[24];
+    private static WeakReference<View> fabMapSurfaceRef = new WeakReference<>(null);
+    private static long lastFabMapSurfaceScanMs = 0L;
 
     private static final class SheetCoverPreDrawListener implements ViewTreeObserver.OnPreDrawListener {
         @Override
@@ -1588,7 +1597,7 @@ final class MobileCameraOverlay {
         ViewGroup decor = sheetWatchDecor.get();
         if (decor == null || !decor.isAttachedToWindow()
                 || PowerSaving.isMinModeActive()
-                || (navRoadMarkersView == null && spotlightView == null)) {
+                || (navRoadMarkersView == null && spotlightView == null && fabView == null)) {
             stopSheetCoverWatch();
             return;
         }
@@ -1942,22 +1951,251 @@ final class MobileCameraOverlay {
                 }
             }
         }
+        if (fabView != null && fabView.getParent() == decor && !fabView.dragging) {
+            boolean suppressed = !MobileSpeedCameras.ON || !MobileSpeedCameras.MAP_BUTTON
+                    || MobileSpeedCameras.isNavOrDebugActive()
+                    || Steer.sessionOpen() || SavedOnMap.isRouteDrawn()
+                    || isInputOrPickerActive(decor);
+            if (suppressed) {
+                if (fabView.getVisibility() != View.GONE) {
+                    fabView.stopFrames();
+                    fabView.setVisibility(View.GONE);
+                }
+            } else {
+                boolean obscured = isFabObscuredByOverlay(decor, fabView);
+                int wantVis = obscured ? View.GONE : View.VISIBLE;
+                if (fabView.getVisibility() != wantVis) {
+                    if (obscured) {
+                        fabView.stopFrames();
+                        fabView.setVisibility(View.GONE);
+                    } else {
+                        fabView.setVisibility(View.VISIBLE);
+                        decor.bringChildToFront(fabView);
+                        fabView.syncAnimation();
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isInputOrPickerActive(ViewGroup decor) {
+        if (decor == null) return false;
+        return (decor.findFocus() instanceof EditText)
+                || decor.findViewWithTag(PickerOverlay.TAG) != null
+                || decor.findViewWithTag("ua_picker_overlay") != null;
+    }
+
+    private static void computeFabFaceScreenRect(ViewGroup decor, View target, int[] out) {
+        float d = target.getResources().getDisplayMetrics().density;
+        int pad = (target instanceof RadarFabView) ? Math.round(Shapes.GLOW_DP * d) : 0;
+        int tw = target.getWidth();
+        int th = target.getHeight();
+        if (tw > 0 && th > 0) {
+            target.getLocationOnScreen(SHEET_TARGET_LOC);
+            int l = SHEET_TARGET_LOC[0] + pad;
+            int t = SHEET_TARGET_LOC[1] + pad;
+            int r = SHEET_TARGET_LOC[0] + tw - pad;
+            int b = SHEET_TARGET_LOC[1] + th - pad;
+            if (r <= l) { l = SHEET_TARGET_LOC[0]; r = SHEET_TARGET_LOC[0] + tw; }
+            if (b <= t) { t = SHEET_TARGET_LOC[1]; b = SHEET_TARGET_LOC[1] + th; }
+            out[0] = l; out[1] = t; out[2] = r; out[3] = b;
+            return;
+        }
+        decor.getLocationOnScreen(SHEET_WIN_LOC);
+        ViewGroup.LayoutParams rawLp = target.getLayoutParams();
+        if (rawLp instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rawLp;
+            int fallback = (target instanceof RadarFabView) ? ((RadarFabView) target).boxPx : 0;
+            int fw = lp.width > 0 ? lp.width : fallback;
+            int fh = lp.height > 0 ? lp.height : fallback;
+            int l = SHEET_WIN_LOC[0] + lp.leftMargin + pad;
+            int t = SHEET_WIN_LOC[1] + lp.topMargin + pad;
+            int r = SHEET_WIN_LOC[0] + lp.leftMargin + fw - pad;
+            int b = SHEET_WIN_LOC[1] + lp.topMargin + fh - pad;
+            out[0] = l; out[1] = t; out[2] = Math.max(l, r); out[3] = Math.max(t, b);
+            return;
+        }
+        out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0;
     }
 
     private static boolean isCoveredBySheet(ViewGroup decor, View target) {
-        if (target == null || target.getWidth() <= 0 || target.getHeight() <= 0) return false;
+        if (target == null) return false;
         int sheetY = liveSheetTopScreenY;
         if (sheetY < 0) {
             sheetY = computeLiveSheetTopScreenY(decor);
         }
         if (sheetY < 0) return false;
-        target.getLocationOnScreen(SHEET_TARGET_LOC);
-        int cy = SHEET_TARGET_LOC[1] + target.getHeight() / 2;
-        return cy >= sheetY;
+        computeFabFaceScreenRect(decor, target, FAB_FACE_RECT);
+        if (FAB_FACE_RECT[3] <= FAB_FACE_RECT[1]) return false;
+        // Hide as soon as a rising sheet touches the bottom of the visible button face.
+        return FAB_FACE_RECT[3] > sheetY;
+    }
+
+    private static View resolveFabMapSurface(ViewGroup decor, long now) {
+        int w = decor.getWidth(), h = decor.getHeight();
+        View cached = fabMapSurfaceRef.get();
+        long maxAge = (cached != null && !cached.isShown()) ? 150L : 500L;
+        if (cached != null && cached.isAttachedToWindow() && cached.getRootView() == decor
+                && (cached instanceof SurfaceView || cached instanceof TextureView)
+                && (now - lastFabMapSurfaceScanMs) < maxAge) {
+            return cached;
+        }
+        lastFabMapSurfaceScanMs = now;
+        View found = CameraScreenProjector.findPrimaryMapSurface(decor, Math.round(w * 0.45f), Math.round(h * 0.30f));
+        if (found == null) {
+            found = CameraScreenProjector.findPrimaryMapSurfaceAny(decor);
+        }
+        fabMapSurfaceRef = new WeakReference<>(found);
+        return found;
+    }
+
+    /**
+     * Zero-allocation check for whether the main-map Watcher button is obscured by any bottom sheet,
+     * Google Maps Settings screen, account menu, floating modal card, or full-screen dim scrim.
+     */
+    private static boolean isFabObscuredByOverlay(ViewGroup decor, RadarFabView fab) {
+        if (decor == null || fab == null) return false;
+        if (isCoveredBySheet(decor, fab)) return true;
+
+        int decorW = decor.getWidth(), decorH = decor.getHeight();
+        if (decorW <= 0 || decorH <= 0) return false;
+        computeFabFaceScreenRect(decor, fab, FAB_FACE_RECT);
+        int fLeft = FAB_FACE_RECT[0], fTop = FAB_FACE_RECT[1];
+        int fRight = FAB_FACE_RECT[2], fBot = FAB_FACE_RECT[3];
+        if (fRight <= fLeft || fBot <= fTop) return false;
+
+        decor.getLocationOnScreen(SHEET_WIN_LOC);
+        int winLeft = SHEET_WIN_LOC[0];
+        int winTop = SHEET_WIN_LOC[1];
+        float d = decor.getResources().getDisplayMetrics().density;
+        int minOverlayW = decorW > decorH
+                ? Math.round(Math.min(decorW * 0.42f, Math.max(240f * d, decorW * 0.30f)))
+                : Math.round(decorW * 0.36f);
+        int minOverlayH = Math.round(80f * d);
+
+        long now = SystemClock.elapsedRealtime();
+        View mapSurface = resolveFabMapSurface(decor, now);
+        if (mapSurface != null) {
+            if (!mapSurface.isShown()) {
+                return true;
+            }
+            int ancCount = 0;
+            View cur = mapSurface;
+            while (cur != null && ancCount < FAB_MAP_ANCESTORS.length) {
+                FAB_MAP_ANCESTORS[ancCount++] = cur;
+                if (cur == decor) break;
+                ViewParent p = cur.getParent();
+                cur = (p instanceof View) ? (View) p : null;
+            }
+            if (cur == decor && ancCount >= 2) {
+                for (int k = ancCount - 1; k >= 1; k--) {
+                    View parentV = FAB_MAP_ANCESTORS[k];
+                    if (!(parentV instanceof ViewGroup)) continue;
+                    ViewGroup parent = (ViewGroup) parentV;
+                    View mapChild = FAB_MAP_ANCESTORS[k - 1];
+                    int childCount = parent.getChildCount();
+                    int mapIdx = -1;
+                    for (int i = 0; i < childCount; i++) {
+                        if (parent.getChildAt(i) == mapChild) {
+                            mapIdx = i;
+                            break;
+                        }
+                    }
+                    if (mapIdx < 0) continue;
+                    float mapZ = Build.VERSION.SDK_INT >= 21 ? mapChild.getZ() : 0f;
+                    for (int i = 0; i < childCount; i++) {
+                        if (i == mapIdx) continue;
+                        View sib = parent.getChildAt(i);
+                        if (sib == null || isOurOverlayView(sib)
+                                || sib.getVisibility() != View.VISIBLE || sib.getAlpha() < 0.08f) {
+                            continue;
+                        }
+                        float sibZ = Build.VERSION.SDK_INT >= 21 ? sib.getZ() : 0f;
+                        if (sibZ < mapZ || (sibZ == mapZ && i < mapIdx)) {
+                            continue;
+                        }
+                        if (hasOverlayCoveringRect(sib, decor, decorW, decorH, winLeft, winTop,
+                                fLeft, fTop, fRight, fBot, minOverlayW, minOverlayH, 0)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Fallback when no SurfaceView/TextureView exists (e.g. map surface torn down while Settings is open)
+        for (int i = 0; i < decor.getChildCount(); i++) {
+            View ch = decor.getChildAt(i);
+            if (ch == null || isOurOverlayView(ch)
+                    || ch.getVisibility() != View.VISIBLE || ch.getAlpha() < 0.08f) {
+                continue;
+            }
+            if (hasOverlayCoveringRect(ch, decor, decorW, decorH, winLeft, winTop,
+                    fLeft, fTop, fRight, fBot, minOverlayW, minOverlayH, 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasOverlayCoveringRect(View v, ViewGroup decor, int decorW, int decorH,
+                                                  int winLeft, int winTop,
+                                                  int fLeft, int fTop, int fRight, int fBot,
+                                                  int minOverlayW, int minOverlayH, int depth) {
+        if (v == null || depth > 10 || isOurOverlayView(v)
+                || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.08f) {
+            return false;
+        }
+        int vw = v.getWidth();
+        int vh = v.getHeight();
+        if (vw <= 0 || vh <= 0) return false;
+
+        v.getLocationOnScreen(SHEET_VIEW_LOC);
+        int left = SHEET_VIEW_LOC[0];
+        int top = SHEET_VIEW_LOC[1];
+        int right = left + vw;
+        int bot = top + vh;
+
+        if (right <= fLeft || left >= fRight || bot <= fTop || top >= fBot) {
+            return false;
+        }
+
+        boolean skipOwnBg = (v == decor || v.getId() == android.R.id.content);
+        if (!skipOwnBg) {
+            Drawable bg = v.getBackground();
+            if (bg != null) {
+                int visW = Math.min(winLeft + decorW, right) - Math.max(winLeft, left);
+                int visH = Math.min(winTop + decorH, bot) - Math.max(winTop, top);
+                if (visW >= minOverlayW && visH >= minOverlayH && paintedDrawable(bg, 0)) {
+                    return true;
+                }
+                if (visW >= Math.round(decorW * 0.85f) && visH >= Math.round(decorH * 0.80f)
+                        && isScrimDrawable(bg, 0)) {
+                    return true;
+                }
+            }
+        }
+
+        if (v instanceof ViewGroup && !(v instanceof SurfaceView) && !(v instanceof TextureView)) {
+            ViewGroup g = (ViewGroup) v;
+            int count = g.getChildCount();
+            for (int i = count - 1; i >= 0; i--) {
+                if (hasOverlayCoveringRect(g.getChildAt(i), decor, decorW, decorH, winLeft, winTop,
+                        fLeft, fTop, fRight, fBot, minOverlayW, minOverlayH, depth + 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean paintedDrawable(Drawable bg) {
-        if (bg == null) return false;
+        return paintedDrawable(bg, 0);
+    }
+
+    private static boolean paintedDrawable(Drawable bg, int depth) {
+        if (bg == null || depth > 6) return false;
         if (bg instanceof ColorDrawable) {
             return (((ColorDrawable) bg).getColor() >>> 24) >= 140;
         }
@@ -1984,7 +2222,7 @@ final class MobileCameraOverlay {
             for (int i = 0; i < r.getNumberOfLayers(); i++) {
                 if (r.getId(i) == android.R.id.mask) continue;
                 Drawable layer = r.getDrawable(i);
-                if (layer != null && paintedDrawable(layer)) return true;
+                if (layer != null && paintedDrawable(layer, depth + 1)) return true;
             }
             return false;
         }
@@ -1992,15 +2230,53 @@ final class MobileCameraOverlay {
             LayerDrawable ld = (LayerDrawable) bg;
             for (int i = 0; i < ld.getNumberOfLayers(); i++) {
                 Drawable layer = ld.getDrawable(i);
-                if (layer != null && paintedDrawable(layer)) return true;
+                if (layer != null && paintedDrawable(layer, depth + 1)) return true;
             }
             return false;
         }
         if (Build.VERSION.SDK_INT >= 23 && bg instanceof DrawableWrapper) {
             Drawable inner = ((DrawableWrapper) bg).getDrawable();
-            if (inner != null) return paintedDrawable(inner);
+            if (inner != null && inner != bg) return paintedDrawable(inner, depth + 1);
+        }
+        Drawable cur = bg.getCurrent();
+        if (cur != null && cur != bg) {
+            return paintedDrawable(cur, depth + 1);
         }
         return bg.getAlpha() >= 140 && bg.getOpacity() != PixelFormat.TRANSPARENT;
+    }
+
+    private static boolean isScrimDrawable(Drawable bg, int depth) {
+        if (bg == null || depth > 6) return false;
+        if (bg instanceof ColorDrawable) {
+            return (((ColorDrawable) bg).getColor() >>> 24) >= 40;
+        }
+        if (bg instanceof GradientDrawable) {
+            if (bg.getAlpha() < 40) return false;
+            if (Build.VERSION.SDK_INT >= 24) {
+                GradientDrawable gd = (GradientDrawable) bg;
+                int[] colors = gd.getColors();
+                if (colors != null && colors.length > 0) {
+                    for (int i = 0; i < colors.length; i++) {
+                        if ((colors[i] >>> 24) < 40) return false;
+                    }
+                    return true;
+                }
+                ColorStateList csl = gd.getColor();
+                if (csl != null) {
+                    return (csl.getDefaultColor() >>> 24) >= 40;
+                }
+            }
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && bg instanceof DrawableWrapper) {
+            Drawable inner = ((DrawableWrapper) bg).getDrawable();
+            if (inner != null && inner != bg) return isScrimDrawable(inner, depth + 1);
+        }
+        Drawable cur = bg.getCurrent();
+        if (cur != null && cur != bg) {
+            return isScrimDrawable(cur, depth + 1);
+        }
+        return false;
     }
 
     private static boolean isMainMapDark(Context c) {
@@ -2090,7 +2366,7 @@ final class MobileCameraOverlay {
             lastAppliedMarkerClipH = Integer.MIN_VALUE;
             lastAppliedMarkerClipTop = Integer.MIN_VALUE;
         }
-        if (navRoadMarkersView == null && spotlightView == null) {
+        if (navRoadMarkersView == null && spotlightView == null && fabView == null) {
             stopSheetCoverWatch();
         }
         if (debugHudView != null && !MobileSpeedCameras.isNavOrDebugActive()) {
