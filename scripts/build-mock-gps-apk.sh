@@ -110,7 +110,6 @@ echo "[mock-apk] Compiling & linking Android resources (aapt2)..."
   -o "$WORK_DIR/unaligned.apk" \
   --manifest mock-gps-app/AndroidManifest.xml \
   -I "$TC_DIR/android.jar" \
-  -A mock-gps-app/assets \
   --java "$WORK_DIR/gen" \
   --auto-add-overlay \
   "$WORK_DIR/res.zip"
