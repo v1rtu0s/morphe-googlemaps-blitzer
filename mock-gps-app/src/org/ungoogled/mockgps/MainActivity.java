@@ -96,6 +96,24 @@ public final class MainActivity extends Activity implements MockLocationService.
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG_DARK);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top, bottom, left, right;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                top = sys.top;
+                bottom = sys.bottom;
+                left = sys.left;
+                right = sys.right;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
+            }
+            v.setPadding(left, top, right, bottom);
+            return insets;
+        });
 
         // 1. Top Header Bar
         LinearLayout header = new LinearLayout(this);
@@ -371,6 +389,7 @@ public final class MainActivity extends Activity implements MockLocationService.
         root.addView(deck);
 
         setContentView(root);
+        root.requestApplyInsets();
         updateTapChipColors();
         syncUiAndMap(false);
     }
@@ -495,12 +514,18 @@ public final class MainActivity extends Activity implements MockLocationService.
 
         String endLbl = s.endBehavior == MockRouteEngine.END_STOP ? "Stop"
                 : (s.endBehavior == MockRouteEngine.END_PING_PONG ? "Ping-Pong" : "Loop");
-        optionsSummaryText.setText(endLbl + " \u00B7 " + s.tickMs + "ms" + (s.jitter ? " \u00B7 Natural" : ""));
+        optionsSummaryText.setText(endLbl + " \u00B7 " + (s.tickMs / 1000.0 == 1.0 ? "1Hz" : s.tickMs + "ms")
+                + (s.snapToRoad ? " \u00B7 Road-snap" : ""));
 
         if (s.mode == MockRouteEngine.MODE_PIN) {
-            routeInfoPill.setText(String.format(Locale.ROOT, "Pin %.5f, %.5f", s.startLat, s.startLng));
+            routeInfoPill.setText(String.format(Locale.ROOT,
+                    (s.routeLoading ? "Snapping... " : (s.snapToRoad ? "Road Pin " : "Pin ")) + "%.5f, %.5f",
+                    s.startLat, s.startLng));
         } else {
-            String src = s.routeLoading ? "Routing..." : (s.routeIsRealRoad ? "BRouter road" : (s.mode == MockRouteEngine.MODE_LOOP ? "Loop circuit" : "Direct line"));
+            String src = s.routeLoading ? "Fetching road route..."
+                    : (s.routeIsRealRoad
+                            ? (s.mode == MockRouteEngine.MODE_LOOP ? "Road loop" : "Snapped road")
+                            : (s.mode == MockRouteEngine.MODE_LOOP ? "Offline loop" : "Offline line"));
             routeInfoPill.setText(src + " \u00B7 " + MockRouteEngine.formatDistance(s.routeLengthM));
         }
 
@@ -645,15 +670,18 @@ public final class MainActivity extends Activity implements MockLocationService.
     private void showOptionsDialog() {
         MockLocationService.Snapshot s = MockLocationService.snapshot(this);
         String[] endOpts = {"End: Loop from 0%", "End: Ping-Pong A\u2194B", "End: Stop at Destination"};
-        String[] tickOpts = {"500 ms (2 Hz smooth)", "1000 ms (1 Hz standard)", "2000 ms (0.5 Hz battery)"};
+        String[] tickOpts = {"Rate: 1000 ms (1 Hz standard GNSS)", "Rate: 500 ms (2 Hz high-rate)", "Rate: 2000 ms (0.5 Hz)"};
+        int curTickIdx = s.tickMs <= 600 ? 1 : (s.tickMs <= 1200 ? 0 : 2);
         String[] radiusOpts = {"Loop radius: 400 m", "Loop radius: 800 m", "Loop radius: 1.5 km", "Loop radius: 3.0 km"};
 
         String[] items = {
                 endOpts[s.endBehavior],
-                s.tickMs <= 600 ? tickOpts[0] : (s.tickMs <= 1200 ? tickOpts[1] : tickOpts[2]),
+                tickOpts[curTickIdx],
                 radiusOpts[s.loopRadiusM < 600 ? 0 : (s.loopRadiusM < 1100 ? 1 : (s.loopRadiusM < 2200 ? 2 : 3))],
-                "Natural speed jitter: " + (s.jitter ? "ON" : "OFF"),
-                "Corner slowdown: " + (s.cornerSlowdown ? "ON" : "OFF")
+                "Snap points to real roads: " + (s.snapToRoad ? "ON" : "OFF"),
+                "Exact cruise speed jitter: " + (s.jitter ? "ON" : "OFF"),
+                "Corner slowdown: " + (s.cornerSlowdown ? "ON" : "OFF"),
+                "Re-fetch road route now"
         };
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Drive Simulation Options")
@@ -661,16 +689,20 @@ public final class MainActivity extends Activity implements MockLocationService.
                     if (which == 0) {
                         MockLocationService.setEndBehavior(this, (s.endBehavior + 1) % 3);
                     } else if (which == 1) {
-                        int nextMs = s.tickMs <= 600 ? 1000 : (s.tickMs <= 1200 ? 2000 : 500);
+                        int nextMs = curTickIdx == 0 ? 500 : (curTickIdx == 1 ? 2000 : 1000);
                         MockLocationService.setTickMs(this, nextMs);
                     } else if (which == 2) {
                         float[] radii = {400f, 800f, 1500f, 3000f};
                         int cur = s.loopRadiusM < 600 ? 0 : (s.loopRadiusM < 1100 ? 1 : (s.loopRadiusM < 2200 ? 2 : 3));
                         MockLocationService.setLoopRadiusM(this, radii[(cur + 1) % radii.length]);
                     } else if (which == 3) {
-                        MockLocationService.setRealism(this, !s.jitter, s.cornerSlowdown);
+                        MockLocationService.setRealism(this, s.jitter, s.cornerSlowdown, !s.snapToRoad);
                     } else if (which == 4) {
-                        MockLocationService.setRealism(this, s.jitter, !s.cornerSlowdown);
+                        MockLocationService.setRealism(this, !s.jitter, s.cornerSlowdown, s.snapToRoad);
+                    } else if (which == 5) {
+                        MockLocationService.setRealism(this, s.jitter, !s.cornerSlowdown, s.snapToRoad);
+                    } else if (which == 6) {
+                        MockLocationService.forceRebuildRoute(this);
                     }
                 })
                 .setNegativeButton("Done", null)

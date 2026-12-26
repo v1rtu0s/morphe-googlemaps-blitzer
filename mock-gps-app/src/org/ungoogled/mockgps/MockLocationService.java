@@ -15,6 +15,7 @@ import android.location.Location;
 import android.location.LocationManager;
 import android.location.provider.ProviderProperties;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -30,9 +31,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 /**
- * Foreground Service injecting real OS-level Android Mock Locations via LocationManager.
- * Exposes playback controls strictly via the Android Notification shade (no screen overlays),
- * leaving Google Maps 100% clean and unmodified.
+ * Foreground Service injecting synchronized 1 Hz Android Mock Locations via LocationManager.
+ * Emits exact time-to-distance kinematics, smoothed on-road bearings, and GNSS satellite metadata
+ * so Google Maps locks seamlessly onto streets and matches target speed accurately.
  */
 public final class MockLocationService extends Service {
     public static final String ACTION_START = "org.ungoogled.mockgps.ACTION_START";
@@ -52,11 +53,12 @@ public final class MockLocationService extends Service {
     private static final String K_DEST_LAT = "dest_lat";
     private static final String K_DEST_LNG = "dest_lng";
     private static final String K_SPEED_KMH = "speed_kmh";
-    private static final String K_TICK_MS = "tick_ms";
+    private static final String K_TICK_MS = "tick_ms_v2";
     private static final String K_END_BEHAVIOR = "end_behavior";
     private static final String K_LOOP_RADIUS_M = "loop_radius_m";
-    private static final String K_JITTER = "jitter";
-    private static final String K_CORNER_SLOW = "corner_slow";
+    private static final String K_JITTER = "jitter_v2";
+    private static final String K_CORNER_SLOW = "corner_slow_v2";
+    private static final String K_SNAP_ROAD = "snap_road_v2";
     private static final String K_PRESET_IDX = "preset_idx";
 
     public interface StateListener {
@@ -68,19 +70,20 @@ public final class MockLocationService extends Service {
         public boolean paused;
         public int mode = MockRouteEngine.MODE_ROAD_P2P;
         public int endBehavior = MockRouteEngine.END_LOOP;
-        public int tickMs = 500;
+        public int tickMs = 1000;
         public int presetIdx = 0;
         public float targetSpeedKmh = 50f;
         public float liveSpeedKmh = 0f;
         public float loopRadiusM = 800f;
-        public boolean jitter = true;
-        public boolean cornerSlowdown = true;
-        public double startLat = 52.52192;
-        public double startLng = 13.41321;
+        public boolean jitter = false;
+        public boolean cornerSlowdown = false;
+        public boolean snapToRoad = true;
+        public double startLat = 52.52155;
+        public double startLng = 13.41670;
         public double destLat = 52.51452;
         public double destLng = 13.35011;
-        public double curLat = 52.52192;
-        public double curLng = 13.41321;
+        public double curLat = 52.52155;
+        public double curLng = 13.41670;
         public float headingDeg = 0f;
         public double progress = 0.0;
         public double routeLengthM = 0.0;
@@ -104,14 +107,15 @@ public final class MockLocationService extends Service {
     private static volatile boolean loaded = false;
     private static int mode = MockRouteEngine.MODE_ROAD_P2P;
     private static int endBehavior = MockRouteEngine.END_LOOP;
-    private static int tickMs = 500;
+    private static int tickMs = 1000;
     private static int presetIdx = 0;
     private static float targetSpeedKmh = 50f;
     private static float loopRadiusM = 800f;
-    private static boolean jitter = true;
-    private static boolean cornerSlowdown = true;
-    private static double startLat = 52.52192;
-    private static double startLng = 13.41321;
+    private static boolean jitter = false;
+    private static boolean cornerSlowdown = false;
+    private static boolean snapToRoad = true;
+    private static double startLat = 52.52155;
+    private static double startLng = 13.41670;
     private static double destLat = 52.51452;
     private static double destLng = 13.35011;
 
@@ -119,21 +123,28 @@ public final class MockLocationService extends Service {
     private static volatile boolean paused = false;
     private static volatile boolean reverseLeg = false;
     private static volatile double traveledM = 0.0;
-    private static volatile double curLat = 52.52192;
-    private static volatile double curLng = 13.41321;
+    private static volatile double curLat = 52.52155;
+    private static volatile double curLng = 13.41670;
     private static volatile float liveSpeedKmh = 0f;
     private static volatile float curHeadingDeg = 0f;
-    private static volatile long lastStepMs = 0L;
     private static volatile boolean routeLoading = false;
     private static volatile int routeSeq = 0;
     private static volatile MockRouteEngine.RouteGeometry activeRoute = null;
     private static volatile String activeRouteJson = "[]";
     private static volatile String lastError = null;
 
+    // Monotonic clock anchor for exact displacement / dt == speedMs alignment
+    private static long lastTickElapsedNs = 0L;
+    private static long lastTickWallMs = 0L;
+    private static double prevPushedLat = Double.NaN;
+    private static double prevPushedLng = Double.NaN;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private boolean gpsTestProviderRegistered = false;
     private boolean netTestProviderRegistered = false;
+    private boolean fusedTestProviderRegistered = false;
+    private long nextTickUptimeMs = 0L;
     private long lastNotifUpdateMs = 0L;
 
     private final Runnable tickTask = new Runnable() {
@@ -143,9 +154,14 @@ public final class MockLocationService extends Service {
             stepAndPushLocation();
             int interval;
             synchronized (LOCK) {
-                interval = tickMs;
+                interval = Math.max(250, tickMs);
             }
-            handler.postDelayed(this, Math.max(250L, interval));
+            nextTickUptimeMs += interval;
+            long nowUp = SystemClock.uptimeMillis();
+            if (nextTickUptimeMs < nowUp) {
+                nextTickUptimeMs = nowUp + interval;
+            }
+            handler.postAtTime(this, nextTickUptimeMs);
         }
     };
 
@@ -172,19 +188,20 @@ public final class MockLocationService extends Service {
             SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             mode = sp.getInt(K_MODE, MockRouteEngine.MODE_ROAD_P2P);
             endBehavior = sp.getInt(K_END_BEHAVIOR, MockRouteEngine.END_LOOP);
-            tickMs = sp.getInt(K_TICK_MS, 500);
+            tickMs = sp.getInt(K_TICK_MS, 1000);
             presetIdx = sp.getInt(K_PRESET_IDX, 0);
             targetSpeedKmh = sp.getFloat(K_SPEED_KMH, 50f);
             loopRadiusM = sp.getFloat(K_LOOP_RADIUS_M, 800f);
-            jitter = sp.getBoolean(K_JITTER, true);
-            cornerSlowdown = sp.getBoolean(K_CORNER_SLOW, true);
-            startLat = Double.longBitsToDouble(sp.getLong(K_START_LAT, Double.doubleToRawLongBits(52.52192)));
-            startLng = Double.longBitsToDouble(sp.getLong(K_START_LNG, Double.doubleToRawLongBits(13.41321)));
+            jitter = sp.getBoolean(K_JITTER, false);
+            cornerSlowdown = sp.getBoolean(K_CORNER_SLOW, false);
+            snapToRoad = sp.getBoolean(K_SNAP_ROAD, true);
+            startLat = Double.longBitsToDouble(sp.getLong(K_START_LAT, Double.doubleToRawLongBits(52.52155)));
+            startLng = Double.longBitsToDouble(sp.getLong(K_START_LNG, Double.doubleToRawLongBits(13.41670)));
             destLat = Double.longBitsToDouble(sp.getLong(K_DEST_LAT, Double.doubleToRawLongBits(52.51452)));
             destLng = Double.longBitsToDouble(sp.getLong(K_DEST_LNG, Double.doubleToRawLongBits(13.35011)));
             if (!MockRouteEngine.isValidLatLng(startLat, startLng)) {
-                startLat = 52.52192;
-                startLng = 13.41321;
+                startLat = 52.52155;
+                startLng = 13.41670;
             }
             if (!MockRouteEngine.isValidLatLng(destLat, destLng)) {
                 destLat = 52.51452;
@@ -209,6 +226,7 @@ public final class MockLocationService extends Service {
             ed.putFloat(K_LOOP_RADIUS_M, loopRadiusM);
             ed.putBoolean(K_JITTER, jitter);
             ed.putBoolean(K_CORNER_SLOW, cornerSlowdown);
+            ed.putBoolean(K_SNAP_ROAD, snapToRoad);
             ed.putLong(K_START_LAT, Double.doubleToRawLongBits(startLat));
             ed.putLong(K_START_LNG, Double.doubleToRawLongBits(startLng));
             ed.putLong(K_DEST_LAT, Double.doubleToRawLongBits(destLat));
@@ -232,6 +250,7 @@ public final class MockLocationService extends Service {
             s.loopRadiusM = loopRadiusM;
             s.jitter = jitter;
             s.cornerSlowdown = cornerSlowdown;
+            s.snapToRoad = snapToRoad;
             s.startLat = startLat;
             s.startLng = startLng;
             s.destLat = destLat;
@@ -260,6 +279,8 @@ public final class MockLocationService extends Service {
             mode = Math.max(0, Math.min(2, nextMode));
             traveledM = 0.0;
             reverseLeg = false;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
             lastError = null;
         }
         savePrefs(ctx);
@@ -276,6 +297,8 @@ public final class MockLocationService extends Service {
             presetIdx = -1;
             traveledM = 0.0;
             reverseLeg = false;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
             if (!running || mode == MockRouteEngine.MODE_PIN) {
                 curLat = lat;
                 curLng = lng;
@@ -296,6 +319,8 @@ public final class MockLocationService extends Service {
             presetIdx = -1;
             traveledM = 0.0;
             reverseLeg = false;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
             lastError = null;
         }
         savePrefs(ctx);
@@ -314,6 +339,8 @@ public final class MockLocationService extends Service {
             presetIdx = -1;
             traveledM = 0.0;
             reverseLeg = false;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
             curLat = startLat;
             curLng = startLng;
         }
@@ -337,6 +364,8 @@ public final class MockLocationService extends Service {
             loopRadiusM = p.loopRadiusM;
             traveledM = 0.0;
             reverseLeg = false;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
             curLat = startLat;
             curLng = startLng;
             lastError = null;
@@ -369,6 +398,8 @@ public final class MockLocationService extends Service {
         synchronized (LOCK) {
             loopRadiusM = Math.max(250f, Math.min(5000f, radiusM));
             traveledM = 0.0;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
         }
         savePrefs(ctx);
         rebuildRouteAsync(ctx, true);
@@ -384,17 +415,28 @@ public final class MockLocationService extends Service {
         notifyListeners();
     }
 
-    public static void setRealism(Context ctx, boolean speedJitter, boolean slowCorners) {
+    public static void setRealism(Context ctx, boolean speedJitter, boolean slowCorners, boolean snapRoad) {
+        boolean needRebuild = false;
         ensureLoaded(ctx);
         synchronized (LOCK) {
             jitter = speedJitter;
             cornerSlowdown = slowCorners;
+            if (snapToRoad != snapRoad) {
+                snapToRoad = snapRoad;
+                needRebuild = true;
+            }
         }
         savePrefs(ctx);
+        if (needRebuild) rebuildRouteAsync(ctx, false);
         notifyListeners();
     }
 
-    /** Teleports immediately to (lat, lng) in Pin mode (or resets Start there). */
+    public static void forceRebuildRoute(Context ctx) {
+        ensureLoaded(ctx);
+        rebuildRouteAsync(ctx, true);
+    }
+
+    /** Teleports immediately to (lat, lng) in Pin mode (auto-snapped onto road when Snap-to-Road is active). */
     public static void teleportTo(Context ctx, double lat, double lng) {
         if (!MockRouteEngine.isValidLatLng(lat, lng)) return;
         ensureLoaded(ctx);
@@ -406,12 +448,15 @@ public final class MockLocationService extends Service {
             curLng = lng;
             traveledM = 0.0;
             liveSpeedKmh = 0f;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
             presetIdx = -1;
             activeRoute = null;
             activeRouteJson = "[]";
             lastError = null;
         }
         savePrefs(ctx);
+        rebuildRouteAsync(ctx, true);
         notifyListeners();
     }
 
@@ -452,11 +497,12 @@ public final class MockLocationService extends Service {
         }
     }
 
-    private static void rebuildRouteAsync(Context ctx, boolean resetProgress) {
+    private static void rebuildRouteAsync(final Context ctx, boolean resetProgress) {
         final int seq;
         final int curMode;
         final double sLat, sLng, dLat, dLng;
         final float radius;
+        final boolean doSnap;
         synchronized (LOCK) {
             seq = ++routeSeq;
             curMode = mode;
@@ -465,30 +511,32 @@ public final class MockLocationService extends Service {
             dLat = destLat;
             dLng = destLng;
             radius = loopRadiusM;
+            doSnap = snapToRoad;
             if (resetProgress) {
                 traveledM = 0.0;
                 reverseLeg = false;
+                prevPushedLat = Double.NaN;
+                prevPushedLng = Double.NaN;
             }
             if (curMode == MockRouteEngine.MODE_PIN) {
                 activeRoute = null;
                 activeRouteJson = "[]";
-                routeLoading = false;
                 curLat = sLat;
                 curLng = sLng;
                 curHeadingDeg = 0f;
+                routeLoading = doSnap;
             } else if (curMode == MockRouteEngine.MODE_LOOP) {
-                MockRouteEngine.RouteGeometry loop = MockRouteEngine.buildLoopGeometry(sLat, sLng, radius);
-                activeRoute = loop;
-                activeRouteJson = loop != null ? loop.toCompactJsonArray() : "[]";
-                routeLoading = false;
-                if (loop != null) {
-                    double[] sample = loop.sampleAtDistance(0.0, false);
+                MockRouteEngine.RouteGeometry fallbackLoop = MockRouteEngine.buildLoopGeometry(sLat, sLng, radius);
+                activeRoute = fallbackLoop;
+                activeRouteJson = fallbackLoop != null ? fallbackLoop.toCompactJsonArray() : "[]";
+                if (fallbackLoop != null) {
+                    double[] sample = fallbackLoop.sampleAtDistance(0.0, false);
                     curLat = sample[0];
                     curLng = sample[1];
                     curHeadingDeg = (float) sample[2];
                 }
+                routeLoading = true;
             } else {
-                // Immediate fallback line so UI & Start work instantly while BRouter fetches real road geometry
                 MockRouteEngine.RouteGeometry fallback = MockRouteEngine.buildDirectPolyline(sLat, sLng, dLat, dLng);
                 activeRoute = fallback;
                 activeRouteJson = fallback != null ? fallback.toCompactJsonArray() : "[]";
@@ -499,25 +547,59 @@ public final class MockLocationService extends Service {
             }
         }
         notifyListeners();
-        if (curMode != MockRouteEngine.MODE_ROAD_P2P) return;
+
+        if (curMode == MockRouteEngine.MODE_PIN && !doSnap) return;
 
         ROUTE_EXEC.execute(() -> {
-            MockRouteEngine.RouteGeometry road = MockRouteEngine.fetchRoadRoute(sLat, sLng, dLat, dLng);
+            if (curMode == MockRouteEngine.MODE_PIN) {
+                MockRouteEngine.SnappedPoint snapped = MockRouteEngine.snapToNearestRoad(sLat, sLng);
+                synchronized (LOCK) {
+                    if (seq != routeSeq || mode != MockRouteEngine.MODE_PIN) return;
+                    routeLoading = false;
+                    if (snapped != null) {
+                        startLat = snapped.lat;
+                        startLng = snapped.lng;
+                        curLat = snapped.lat;
+                        curLng = snapped.lng;
+                    }
+                }
+                savePrefs(ctx);
+                notifyListeners();
+                return;
+            }
+
+            MockRouteEngine.RouteGeometry road = (curMode == MockRouteEngine.MODE_LOOP)
+                    ? MockRouteEngine.fetchRoadLoop(sLat, sLng, radius)
+                    : MockRouteEngine.fetchRoadRoute(sLat, sLng, dLat, dLng);
+
             synchronized (LOCK) {
-                if (seq != routeSeq || mode != MockRouteEngine.MODE_ROAD_P2P) return;
+                if (seq != routeSeq || mode != curMode) return;
                 routeLoading = false;
                 if (road != null) {
+                    boolean keepRunningPos = running && !resetProgress;
                     double oldLen = activeRoute != null ? activeRoute.totalLengthM : 1.0;
-                    double frac = oldLen > 1.0 ? Math.max(0.0, Math.min(1.0, traveledM / oldLen)) : 0.0;
+                    double frac = (running || (!resetProgress && oldLen > 1.0))
+                            ? Math.max(0.0, Math.min(1.0, traveledM / Math.max(1.0, oldLen)))
+                            : 0.0;
                     activeRoute = road;
                     activeRouteJson = road.toCompactJsonArray();
-                    traveledM = frac * road.totalLengthM;
+                    if (doSnap && curMode == MockRouteEngine.MODE_ROAD_P2P) {
+                        // Snap P2P endpoints onto real street start/end without drifting Loop center anchor
+                        startLat = road.startLat();
+                        startLng = road.startLng();
+                        destLat = road.endLat();
+                        destLng = road.endLng();
+                    }
+                    traveledM = keepRunningPos || running ? frac * road.totalLengthM : 0.0;
                     double[] sample = road.sampleAtDistance(traveledM, reverseLeg);
                     curLat = sample[0];
                     curLng = sample[1];
                     curHeadingDeg = (float) sample[2];
+                    prevPushedLat = Double.NaN;
+                    prevPushedLng = Double.NaN;
                 }
             }
+            if (road != null && doSnap && curMode == MockRouteEngine.MODE_ROAD_P2P) savePrefs(ctx);
             notifyListeners();
         });
     }
@@ -536,15 +618,17 @@ public final class MockLocationService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_TOGGLE_PAUSE.equals(action)) {
+            if (!running) { stopSelf(); return START_NOT_STICKY; }
             synchronized (LOCK) {
                 paused = !paused;
-                lastStepMs = SystemClock.elapsedRealtime();
+                lastTickElapsedNs = 0L; // Avoid huge dt jump on resume
             }
             updateNotification(true);
             notifyListeners();
             return START_STICKY;
         }
         if (ACTION_SPEED_DOWN.equals(action)) {
+            if (!running) { stopSelf(); return START_NOT_STICKY; }
             synchronized (LOCK) {
                 targetSpeedKmh = Math.max(0f, targetSpeedKmh - 10f);
             }
@@ -554,6 +638,7 @@ public final class MockLocationService extends Service {
             return START_STICKY;
         }
         if (ACTION_SPEED_UP.equals(action)) {
+            if (!running) { stopSelf(); return START_NOT_STICKY; }
             synchronized (LOCK) {
                 targetSpeedKmh = Math.min(250f, targetSpeedKmh + 10f);
             }
@@ -563,11 +648,14 @@ public final class MockLocationService extends Service {
             return START_STICKY;
         }
         if (ACTION_RESTART_ROUTE.equals(action)) {
+            if (!running) { stopSelf(); return START_NOT_STICKY; }
             synchronized (LOCK) {
                 traveledM = 0.0;
                 reverseLeg = false;
                 paused = false;
-                lastStepMs = SystemClock.elapsedRealtime();
+                lastTickElapsedNs = 0L;
+                prevPushedLat = Double.NaN;
+                prevPushedLng = Double.NaN;
             }
             stepAndPushLocation();
             updateNotification(true);
@@ -576,7 +664,12 @@ public final class MockLocationService extends Service {
         }
 
         // ACTION_START
-        ensureForegroundSafe();
+        if (!ensureForegroundSafe()) {
+            running = false;
+            notifyListeners();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!setupTestProviders()) {
             running = false;
             notifyListeners();
@@ -585,16 +678,22 @@ public final class MockLocationService extends Service {
             return START_NOT_STICKY;
         }
 
+        int interval;
         synchronized (LOCK) {
             running = true;
             paused = false;
             lastError = null;
-            lastStepMs = SystemClock.elapsedRealtime();
+            lastTickElapsedNs = 0L;
+            lastTickWallMs = 0L;
+            prevPushedLat = Double.NaN;
+            prevPushedLng = Double.NaN;
+            interval = Math.max(250, tickMs);
         }
         acquireWakeLock();
         handler.removeCallbacks(tickTask);
         stepAndPushLocation();
-        handler.postDelayed(tickTask, Math.max(250L, tickMs));
+        nextTickUptimeMs = SystemClock.uptimeMillis() + interval;
+        handler.postAtTime(tickTask, nextTickUptimeMs);
         updateNotification(true);
         notifyListeners();
         return START_STICKY;
@@ -614,6 +713,7 @@ public final class MockLocationService extends Service {
         running = false;
         paused = false;
         liveSpeedKmh = 0f;
+        lastTickElapsedNs = 0L;
         handler.removeCallbacks(tickTask);
         teardownTestProviders();
         releaseWakeLock();
@@ -622,7 +722,7 @@ public final class MockLocationService extends Service {
         stopSelf();
     }
 
-    private void ensureForegroundSafe() {
+    private boolean ensureForegroundSafe() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
@@ -640,10 +740,12 @@ public final class MockLocationService extends Service {
             } else {
                 startForeground(NOTIF_ID, notif);
             }
-        } catch (SecurityException se) {
+            return true;
+        } catch (Throwable t) {
             synchronized (LOCK) {
-                lastError = "Grant Location permission to run Mock GPS in foreground";
+                lastError = "Grant Location & Notification permissions to run Mock GPS";
             }
+            return false;
         }
     }
 
@@ -669,19 +771,20 @@ public final class MockLocationService extends Service {
             try { lm.removeTestProvider(LocationManager.GPS_PROVIDER); } catch (Throwable ignored) {}
             if (Build.VERSION.SDK_INT >= 31) {
                 ProviderProperties props = new ProviderProperties.Builder()
+                        .setHasSatelliteRequirement(true)
                         .setHasAltitudeSupport(true)
                         .setHasSpeedSupport(true)
                         .setHasBearingSupport(true)
-                        .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
+                        .setPowerUsage(ProviderProperties.POWER_USAGE_MEDIUM)
                         .setAccuracy(ProviderProperties.ACCURACY_FINE)
                         .build();
                 lm.addTestProvider(LocationManager.GPS_PROVIDER, props);
             } else {
                 lm.addTestProvider(
                         LocationManager.GPS_PROVIDER,
-                        false, false, false, false,
+                        false, true, false, false,
                         true, true, true,
-                        Criteria.POWER_LOW, Criteria.ACCURACY_FINE);
+                        Criteria.POWER_MEDIUM, Criteria.ACCURACY_FINE);
             }
             lm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true);
             gpsTestProviderRegistered = true;
@@ -697,30 +800,50 @@ public final class MockLocationService extends Service {
             return false;
         }
 
-        // Best-effort secondary network provider mock so coarse Wi-Fi/cell fixes never hijack FusedLocationProvider
+        // Also override NETWORK_PROVIDER with coarse accuracy (15m, pushed BEFORE GPS at same timestamp)
+        // so real cell/Wi-Fi fixes never pull Maps back to actual physical location
         try {
             try { lm.removeTestProvider(LocationManager.NETWORK_PROVIDER); } catch (Throwable ignored) {}
             if (Build.VERSION.SDK_INT >= 31) {
                 ProviderProperties nProps = new ProviderProperties.Builder()
                         .setHasNetworkRequirement(true)
-                        .setHasAltitudeSupport(true)
-                        .setHasSpeedSupport(true)
-                        .setHasBearingSupport(true)
+                        .setHasAltitudeSupport(false)
+                        .setHasSpeedSupport(false)
+                        .setHasBearingSupport(false)
                         .setPowerUsage(ProviderProperties.POWER_USAGE_LOW)
-                        .setAccuracy(ProviderProperties.ACCURACY_FINE)
+                        .setAccuracy(ProviderProperties.ACCURACY_COARSE)
                         .build();
                 lm.addTestProvider(LocationManager.NETWORK_PROVIDER, nProps);
             } else {
                 lm.addTestProvider(
                         LocationManager.NETWORK_PROVIDER,
                         true, false, true, false,
-                        true, true, true,
-                        Criteria.POWER_LOW, Criteria.ACCURACY_FINE);
+                        false, false, false,
+                        Criteria.POWER_LOW, Criteria.ACCURACY_COARSE);
             }
             lm.setTestProviderEnabled(LocationManager.NETWORK_PROVIDER, true);
             netTestProviderRegistered = true;
         } catch (Throwable ignored) {
             netTestProviderRegistered = false;
+        }
+
+        // On Android 12+ (API 31+), mirror synchronized GPS fixes to system FUSED_PROVIDER too if permitted
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                try { lm.removeTestProvider(LocationManager.FUSED_PROVIDER); } catch (Throwable ignored) {}
+                ProviderProperties fProps = new ProviderProperties.Builder()
+                        .setHasAltitudeSupport(true)
+                        .setHasSpeedSupport(true)
+                        .setHasBearingSupport(true)
+                        .setPowerUsage(ProviderProperties.POWER_USAGE_MEDIUM)
+                        .setAccuracy(ProviderProperties.ACCURACY_FINE)
+                        .build();
+                lm.addTestProvider(LocationManager.FUSED_PROVIDER, fProps);
+                lm.setTestProviderEnabled(LocationManager.FUSED_PROVIDER, true);
+                fusedTestProviderRegistered = true;
+            } catch (Throwable ignored) {
+                fusedTestProviderRegistered = false;
+            }
         }
         return true;
     }
@@ -738,16 +861,31 @@ public final class MockLocationService extends Service {
             try { lm.removeTestProvider(LocationManager.NETWORK_PROVIDER); } catch (Throwable ignored) {}
             netTestProviderRegistered = false;
         }
+        if (fusedTestProviderRegistered && Build.VERSION.SDK_INT >= 31) {
+            try { lm.setTestProviderEnabled(LocationManager.FUSED_PROVIDER, false); } catch (Throwable ignored) {}
+            try { lm.removeTestProvider(LocationManager.FUSED_PROVIDER); } catch (Throwable ignored) {}
+            fusedTestProviderRegistered = false;
+        }
     }
 
     private void stepAndPushLocation() {
         double lat, lng;
         float speedMs, bearingDeg;
-        long nowElapsed = SystemClock.elapsedRealtime();
+        // Capture exact monotonic nanosecond & wall clock ONCE so displacement == speedMs * exactDtSec
+        final long nowNs = SystemClock.elapsedRealtimeNanos();
+        final long sysWallMs = System.currentTimeMillis();
 
         synchronized (LOCK) {
-            long dtMs = Math.max(50L, Math.min(3000L, nowElapsed - lastStepMs));
-            lastStepMs = nowElapsed;
+            long rawDtNs = lastTickElapsedNs > 0L ? Math.max(0L, nowNs - lastTickElapsedNs) : 0L;
+            long exactDtNs = Math.min(3_000_000_000L, rawDtNs);
+            double exactDtSec = exactDtNs / 1_000_000_000.0;
+            if (lastTickElapsedNs == 0L || lastTickWallMs == 0L || rawDtNs > 3_000_000_000L) {
+                lastTickWallMs = sysWallMs;
+            } else {
+                lastTickWallMs += Math.round(rawDtNs / 1_000_000.0);
+            }
+            lastTickElapsedNs = nowNs;
+            final long fixWallMs = lastTickWallMs;
 
             MockRouteEngine.RouteGeometry g = activeRoute;
             if (mode == MockRouteEngine.MODE_PIN || g == null) {
@@ -758,22 +896,28 @@ public final class MockLocationService extends Service {
                 curLat = lat;
                 curLng = lng;
                 liveSpeedKmh = 0f;
+                prevPushedLat = lat;
+                prevPushedLng = lng;
             } else {
                 double[] pre = g.sampleAtDistance(traveledM, reverseLeg);
                 float cornerFactor = (float) pre[3];
                 speedMs = paused
                         ? 0f
                         : MockRouteEngine.computeEffectiveSpeedMs(
-                                targetSpeedKmh, cornerFactor, cornerSlowdown, jitter, nowElapsed);
+                                targetSpeedKmh, cornerFactor, cornerSlowdown, jitter, nowNs / 1_000_000L);
 
-                if (!paused && speedMs > 0.05f) {
-                    traveledM += speedMs * (dtMs / 1000.0);
+                if (!paused && speedMs > 0.05f && exactDtSec > 0.0) {
+                    traveledM += speedMs * exactDtSec;
                     if (traveledM >= g.totalLengthM) {
                         if (mode == MockRouteEngine.MODE_LOOP || endBehavior == MockRouteEngine.END_LOOP) {
                             traveledM = traveledM % g.totalLengthM;
+                            prevPushedLat = Double.NaN;
+                            prevPushedLng = Double.NaN;
                         } else if (endBehavior == MockRouteEngine.END_PING_PONG) {
                             traveledM = traveledM - g.totalLengthM;
                             reverseLeg = !reverseLeg;
+                            prevPushedLat = Double.NaN;
+                            prevPushedLng = Double.NaN;
                         } else {
                             traveledM = g.totalLengthM;
                             paused = true;
@@ -784,52 +928,94 @@ public final class MockLocationService extends Service {
                 double[] post = g.sampleAtDistance(traveledM, reverseLeg);
                 lat = post[0];
                 lng = post[1];
-                bearingDeg = (float) post[2];
+                float tangentBearing = (float) post[2];
+
+                // Ensure bearing matches physical motion chord (prev -> cur) while following curved road lanes
+                if (!Double.isNaN(prevPushedLat) && exactDtSec > 0.1) {
+                    double chordM = MockRouteEngine.haversineM(prevPushedLat, prevPushedLng, lat, lng);
+                    if (chordM >= 2.0) {
+                        double chordBearing = MockRouteEngine.bearingDeg(prevPushedLat, prevPushedLng, lat, lng);
+                        double diff = MockRouteEngine.angleDiffDeg(chordBearing, tangentBearing);
+                        bearingDeg = (float) ((chordBearing + diff * 0.30 + 360.0) % 360.0);
+                    } else {
+                        bearingDeg = tangentBearing;
+                    }
+                } else {
+                    bearingDeg = tangentBearing;
+                }
+
+                prevPushedLat = lat;
+                prevPushedLng = lng;
                 curLat = lat;
                 curLng = lng;
                 curHeadingDeg = bearingDeg;
                 liveSpeedKmh = speedMs * 3.6f;
             }
-        }
 
-        pushProviderLocation(LocationManager.GPS_PROVIDER, lat, lng, speedMs, bearingDeg, 3.2f);
-        if (netTestProviderRegistered) {
-            pushProviderLocation(LocationManager.NETWORK_PROVIDER, lat, lng, speedMs, bearingDeg, 6.0f);
+            pushSynchronizedLocations(lat, lng, speedMs, bearingDeg, fixWallMs, nowNs);
         }
 
         long now = SystemClock.elapsedRealtime();
-        if (now - lastNotifUpdateMs >= 1000L) {
+        if (running && now - lastNotifUpdateMs >= 1000L) {
             updateNotification(false);
         }
         notifyListeners();
     }
 
-    private void pushProviderLocation(String provider, double lat, double lng,
-                                      float speedMs, float bearingDeg, float accuracyM) {
+    private void pushSynchronizedLocations(double lat, double lng, float speedMs, float bearingDeg,
+                                           long wallMs, long elapsedNs) {
         LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
         if (lm == null) return;
-        Location loc = new Location(provider);
-        loc.setLatitude(lat);
-        loc.setLongitude(lng);
-        loc.setAccuracy(accuracyM);
-        loc.setAltitude(42.0);
-        loc.setSpeed(Math.max(0f, speedMs));
-        loc.setBearing(((bearingDeg % 360f) + 360f) % 360f);
-        loc.setTime(System.currentTimeMillis());
-        loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
-        if (Build.VERSION.SDK_INT >= 26) {
-            loc.setVerticalAccuracyMeters(4.0f);
-            loc.setSpeedAccuracyMetersPerSecond(0.4f);
-            loc.setBearingAccuracyDegrees(2.5f);
+
+        float cleanBearing = ((bearingDeg % 360f) + 360f) % 360f;
+        float cleanSpeed = Math.max(0f, speedMs);
+        Bundle extras = new Bundle(1);
+        extras.putInt("satellites", 12);
+
+        // Push coarse network fix FIRST (no speed/bearing, 15m accuracy) at same timestamp so GPS wins speed/lane
+        if (netTestProviderRegistered) {
+            try {
+                Location netLoc = new Location(LocationManager.NETWORK_PROVIDER);
+                netLoc.setLatitude(lat);
+                netLoc.setLongitude(lng);
+                netLoc.setAccuracy(15.0f);
+                netLoc.setTime(wallMs);
+                netLoc.setElapsedRealtimeNanos(elapsedNs);
+                lm.setTestProviderLocation(LocationManager.NETWORK_PROVIDER, netLoc);
+            } catch (Throwable ignored) {}
         }
+
+        Location gpsLoc = new Location(LocationManager.GPS_PROVIDER);
+        gpsLoc.setLatitude(lat);
+        gpsLoc.setLongitude(lng);
+        gpsLoc.setAccuracy(2.5f);
+        gpsLoc.setAltitude(45.0);
+        gpsLoc.setSpeed(cleanSpeed);
+        gpsLoc.setBearing(cleanBearing);
+        gpsLoc.setTime(wallMs);
+        gpsLoc.setElapsedRealtimeNanos(elapsedNs);
+        gpsLoc.setExtras(extras);
+        if (Build.VERSION.SDK_INT >= 26) {
+            gpsLoc.setVerticalAccuracyMeters(3.0f);
+            gpsLoc.setSpeedAccuracyMetersPerSecond(0.1f);
+            gpsLoc.setBearingAccuracyDegrees(1.5f);
+        }
+
         try {
-            lm.setTestProviderLocation(provider, loc);
+            lm.setTestProviderLocation(LocationManager.GPS_PROVIDER, gpsLoc);
         } catch (SecurityException se) {
-            synchronized (LOCK) {
-                lastError = "Mock permission revoked in Developer options";
-            }
+            lastError = "Mock permission revoked in Developer options";
             stopSpoofingAndSelf();
+            return;
         } catch (Throwable ignored) {}
+
+        if (fusedTestProviderRegistered && Build.VERSION.SDK_INT >= 31) {
+            try {
+                Location fusedLoc = new Location(gpsLoc);
+                fusedLoc.setProvider(LocationManager.FUSED_PROVIDER);
+                lm.setTestProviderLocation(LocationManager.FUSED_PROVIDER, fusedLoc);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void updateNotification(boolean force) {
@@ -888,10 +1074,10 @@ public final class MockLocationService extends Service {
                 .setContentIntent(contentPi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(0, paused ? "Resume" : "Pause", pausePi).build())
-                .addAction(new Notification.Action.Builder(0, "-10", slowerPi).build())
-                .addAction(new Notification.Action.Builder(0, "+10", fasterPi).build())
-                .addAction(new Notification.Action.Builder(0, "Stop", stopPi).build());
+                .addAction(new Notification.Action.Builder(R.drawable.ic_notif, paused ? "Resume" : "Pause", pausePi).build())
+                .addAction(new Notification.Action.Builder(R.drawable.ic_notif, "-10", slowerPi).build())
+                .addAction(new Notification.Action.Builder(R.drawable.ic_notif, "+10", fasterPi).build())
+                .addAction(new Notification.Action.Builder(R.drawable.ic_notif, "Stop", stopPi).build());
         return nb.build();
     }
 

@@ -15,8 +15,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Pure-Java kinematics, route geometry, BRouter road-routing parser, and Photon search client
- * powering {@link MockLocationService} and {@link MainActivity}.
+ * Pure-Java road router (OSRM primary + BRouter fallback), nearest-road snapper,
+ * kinematics engine, and Photon geocoding client powering {@link MockLocationService}.
  */
 public final class MockRouteEngine {
     public static final int MODE_ROAD_P2P = 0;
@@ -28,6 +28,7 @@ public final class MockRouteEngine {
     public static final int END_STOP = 2;
 
     private static final double EARTH_RADIUS_M = 6_371_000.0;
+    private static final double MIN_VERTEX_STEP_M = 2.5;
 
     public static final class Preset {
         public final String title;
@@ -52,16 +53,16 @@ public final class MockRouteEngine {
     }
 
     public static final Preset[] PRESETS = {
-            new Preset("Berlin Mitte (Alex \u2192 Tiergarten)", MODE_ROAD_P2P,
-                    52.52192, 13.41321, 52.51452, 13.35011, 50f, 800f),
+            new Preset("Berlin Mitte (Alexanderstr. \u2192 Siegess\u00E4ule)", MODE_ROAD_P2P,
+                    52.52155, 13.41670, 52.51452, 13.35011, 50f, 800f),
             new Preset("Berlin A100 Freeway (8.5 km)", MODE_ROAD_P2P,
-                    52.46750, 13.43850, 52.50150, 13.28550, 100f, 1500f),
+                    52.46785, 13.43835, 52.50150, 13.28550, 100f, 1500f),
             new Preset("Munich Mittlerer Ring (6.5 km)", MODE_ROAD_P2P,
                     48.11600, 11.53100, 48.16350, 11.58400, 60f, 1000f),
             new Preset("Hamburg Elbbr\u00FCcken \u2192 Altona", MODE_ROAD_P2P,
                     53.53350, 10.02300, 53.55150, 9.93550, 50f, 900f),
-            new Preset("Berlin Alexanderplatz Circuit Loop", MODE_LOOP,
-                    52.52192, 13.41321, 52.52192, 13.41321, 60f, 800f)
+            new Preset("Berlin Mitte Real Road Loop", MODE_LOOP,
+                    52.52155, 13.41670, 52.52155, 13.41670, 50f, 800f)
     };
 
     public static final class SearchPlace {
@@ -78,8 +79,22 @@ public final class MockRouteEngine {
         }
     }
 
+    public static final class SnappedPoint {
+        public final double lat;
+        public final double lng;
+        public final String roadName;
+        public final double offsetM;
+
+        public SnappedPoint(double lat, double lng, String roadName, double offsetM) {
+            this.lat = lat;
+            this.lng = lng;
+            this.roadName = roadName != null ? roadName : "";
+            this.offsetM = offsetM;
+        }
+    }
+
     public static final class RouteGeometry {
-        public final double[] latLngs; // [lat0, lng0, lat1, lng1, ...]
+        public final double[] latLngs; // deduplicated [lat0, lng0, lat1, lng1, ...]
         public final double[] cumDistM;
         public final double totalLengthM;
         public final boolean closedLoop;
@@ -98,91 +113,121 @@ public final class MockRouteEngine {
             return latLngs.length / 2;
         }
 
-        public static RouteGeometry fromLatLngs(double[] latLngs, boolean closedLoop, boolean isRealRoad) {
-            if (latLngs == null || latLngs.length < 4) return null;
-            int n = latLngs.length / 2;
-            double[] cum = new double[n];
+        public double startLat() { return latLngs[0]; }
+        public double startLng() { return latLngs[1]; }
+        public double endLat() { return latLngs[latLngs.length - 2]; }
+        public double endLng() { return latLngs[latLngs.length - 1]; }
+
+        public static RouteGeometry fromLatLngs(double[] rawLatLngs, boolean closedLoop, boolean isRealRoad) {
+            if (rawLatLngs == null || rawLatLngs.length < 4) return null;
+            int rawN = rawLatLngs.length / 2;
+            // Deduplicate zero/near-zero segments (< 2.5m) so OSRM duplicate points never scramble bearings
+            double[] dedup = new double[rawN * 2];
+            int count = 0;
+            dedup[0] = rawLatLngs[0];
+            dedup[1] = rawLatLngs[1];
+            count = 1;
+            for (int i = 1; i < rawN; i++) {
+                double lat = rawLatLngs[i * 2];
+                double lng = rawLatLngs[i * 2 + 1];
+                boolean isLast = (i == rawN - 1);
+                double prevLat = dedup[(count - 1) * 2];
+                double prevLng = dedup[(count - 1) * 2 + 1];
+                double segM = haversineM(prevLat, prevLng, lat, lng);
+                if (segM >= MIN_VERTEX_STEP_M || (isLast && segM >= 0.3)) {
+                    dedup[count * 2] = lat;
+                    dedup[count * 2 + 1] = lng;
+                    count++;
+                }
+            }
+            if (count < 2) return null;
+            double[] clean = new double[count * 2];
+            System.arraycopy(dedup, 0, clean, 0, clean.length);
+
+            double[] cum = new double[count];
             cum[0] = 0.0;
             double acc = 0.0;
-            for (int i = 1; i < n; i++) {
-                double d = haversineM(
-                        latLngs[(i - 1) * 2], latLngs[(i - 1) * 2 + 1],
-                        latLngs[i * 2], latLngs[i * 2 + 1]);
-                acc += d;
+            for (int i = 1; i < count; i++) {
+                acc += haversineM(clean[(i - 1) * 2], clean[(i - 1) * 2 + 1], clean[i * 2], clean[i * 2 + 1]);
                 cum[i] = acc;
             }
             if (acc < 1.0) return null;
-            return new RouteGeometry(latLngs, cum, acc, closedLoop, isRealRoad);
+            return new RouteGeometry(clean, cum, acc, closedLoop, isRealRoad);
         }
 
-        /**
-         * Samples position, heading, and sharp-corner factor [0..1] at the given route distance.
-         * @return {lat, lng, headingDeg, cornerFactor}
-         */
-        public double[] sampleAtDistance(double distanceM, boolean reverse) {
+        private double[] rawInterpolate(double d) {
             int n = pointCount();
-            double d = Math.max(0.0, Math.min(totalLengthM, distanceM));
-            if (reverse) d = totalLengthM - d;
-
-            // Binary search segment i where cumDistM[i] <= d <= cumDistM[i+1]
+            double clamped = Math.max(0.0, Math.min(totalLengthM, d));
             int lo = 0;
             int hi = n - 2;
             while (lo < hi) {
                 int mid = (lo + hi + 1) >>> 1;
-                if (cumDistM[mid] <= d) lo = mid;
+                if (cumDistM[mid] <= clamped) lo = mid;
                 else hi = mid - 1;
             }
             int i = Math.max(0, Math.min(n - 2, lo));
             double segStart = cumDistM[i];
             double segEnd = cumDistM[i + 1];
             double segLen = Math.max(1e-6, segEnd - segStart);
-            double f = Math.max(0.0, Math.min(1.0, (d - segStart) / segLen));
-
+            double f = Math.max(0.0, Math.min(1.0, (clamped - segStart) / segLen));
             double aLat = latLngs[i * 2];
             double aLng = latLngs[i * 2 + 1];
             double bLat = latLngs[(i + 1) * 2];
             double bLng = latLngs[(i + 1) * 2 + 1];
+            return new double[]{aLat + (bLat - aLat) * f, aLng + (bLng - aLng) * f, i};
+        }
 
-            double lat = aLat + (bLat - aLat) * f;
-            double lng = aLng + (bLng - aLng) * f;
-            double heading = reverse ? bearingDeg(bLat, bLng, aLat, aLng) : bearingDeg(aLat, aLng, bLat, bLng);
+        /**
+         * Samples position, smoothed forward road tangent heading, and sharp-corner factor [0..1].
+         * @return {lat, lng, headingDeg, cornerFactor}
+         */
+        public double[] sampleAtDistance(double distanceM, boolean reverse) {
+            double rawD = Math.max(0.0, Math.min(totalLengthM, distanceM));
+            if (reverse) rawD = totalLengthM - rawD;
 
-            // Look ahead ~45m along travel direction to detect sharp turns cleanly.
-            double aheadDist = reverse ? Math.max(0.0, d - 45.0) : Math.min(totalLengthM, d + 45.0);
+            double[] pos = rawInterpolate(rawD);
+            double lat = pos[0];
+            double lng = pos[1];
+
+            // Compute smooth tangent heading looking 15m ahead along road (avoids micro-segment jitter)
+            double lookM = Math.min(18.0, totalLengthM * 0.25);
+            double dLead = reverse ? Math.max(0.0, rawD - lookM) : Math.min(totalLengthM, rawD + lookM);
+            double dTrail = reverse ? Math.min(totalLengthM, rawD + Math.min(8.0, lookM)) : Math.max(0.0, rawD - Math.min(8.0, lookM));
+            double[] pA = rawInterpolate(dTrail);
+            double[] pB = rawInterpolate(dLead);
+            double heading;
+            if (haversineM(pA[0], pA[1], pB[0], pB[1]) >= 1.0) {
+                heading = bearingDeg(pA[0], pA[1], pB[0], pB[1]);
+            } else {
+                int i = (int) pos[2];
+                double aLat = latLngs[i * 2], aLng = latLngs[i * 2 + 1];
+                double bLat = latLngs[(i + 1) * 2], bLng = latLngs[(i + 1) * 2 + 1];
+                heading = reverse ? bearingDeg(bLat, bLng, aLat, aLng) : bearingDeg(aLat, aLng, bLat, bLng);
+            }
+
+            // Look ahead ~45m along travel direction for optional corner slowdown mode
+            double aheadDist = reverse ? Math.max(0.0, rawD - 45.0) : Math.min(totalLengthM, rawD + 45.0);
             double cornerFactor = 0.0;
-            if (Math.abs(aheadDist - d) > 5.0) {
-                double aheadHeading = headingAtRawDist(aheadDist, reverse);
-                double turnDeg = Math.abs(angleDiffDeg(heading, aheadHeading));
-                if (turnDeg > 20.0) {
-                    cornerFactor = Math.min(1.0, (turnDeg - 20.0) / 70.0);
+            if (Math.abs(aheadDist - rawD) > 8.0) {
+                double d2 = reverse ? Math.max(0.0, aheadDist - 14.0) : Math.min(totalLengthM, aheadDist + 14.0);
+                double[] q1 = rawInterpolate(aheadDist);
+                double[] q2 = rawInterpolate(d2);
+                if (haversineM(q1[0], q1[1], q2[0], q2[1]) >= 1.0) {
+                    double aheadHeading = bearingDeg(q1[0], q1[1], q2[0], q2[1]);
+                    double turnDeg = Math.abs(angleDiffDeg(heading, aheadHeading));
+                    if (turnDeg > 25.0) {
+                        cornerFactor = Math.min(1.0, (turnDeg - 25.0) / 65.0);
+                    }
                 }
             }
             return new double[]{lat, lng, heading, cornerFactor};
         }
 
-        private double headingAtRawDist(double d, boolean reverse) {
-            int n = pointCount();
-            int lo = 0;
-            int hi = n - 2;
-            while (lo < hi) {
-                int mid = (lo + hi + 1) >>> 1;
-                if (cumDistM[mid] <= d) lo = mid;
-                else hi = mid - 1;
-            }
-            int i = Math.max(0, Math.min(n - 2, lo));
-            double aLat = latLngs[i * 2];
-            double aLng = latLngs[i * 2 + 1];
-            double bLat = latLngs[(i + 1) * 2];
-            double bLng = latLngs[(i + 1) * 2 + 1];
-            return reverse ? bearingDeg(bLat, bLng, aLat, aLng) : bearingDeg(aLat, aLng, bLat, bLng);
-        }
-
         public String toCompactJsonArray() {
             StringBuilder sb = new StringBuilder(latLngs.length * 10);
             sb.append('[');
-            // Downsample slightly only for huge >1500 point routes when rendering on WebView map
             int n = pointCount();
-            int step = Math.max(1, n / 600);
+            int step = Math.max(1, n / 750);
             boolean first = true;
             for (int i = 0; i < n; i += step) {
                 if (!first) sb.append(',');
@@ -235,7 +280,7 @@ public final class MockRouteEngine {
         return ((b - a + 540.0) % 360.0) - 180.0;
     }
 
-    /** Builds a clean stadium/oval closed driving circuit centered around (centerLat, centerLng). */
+    /** Offline fallback geometric loop when no internet connection is available. */
     public static RouteGeometry buildLoopGeometry(double centerLat, double centerLng, float radiusM) {
         double r = Math.max(250.0, Math.min(8000.0, radiusM));
         double latPerM = 1.0 / 111_132.0;
@@ -253,13 +298,10 @@ public final class MockRouteEngine {
         return RouteGeometry.fromLatLngs(pts, true, false);
     }
 
-    /** Offline/fallback subdivided straight polyline between Start and Destination. */
+    /** Offline fallback straight polyline between Start and Destination. */
     public static RouteGeometry buildDirectPolyline(double sLat, double sLng, double dLat, double dLng) {
         double dist = haversineM(sLat, sLng, dLat, dLng);
-        if (dist < 5.0) {
-            // Tiny 400m loop fallback if Start == Dest
-            return buildLoopGeometry(sLat, sLng, 400f);
-        }
+        if (dist < 5.0) return buildLoopGeometry(sLat, sLng, 400f);
         int segs = Math.max(8, Math.min(80, (int) Math.ceil(dist / 120.0)));
         double[] pts = new double[(segs + 1) * 2];
         for (int i = 0; i <= segs; i++) {
@@ -270,7 +312,29 @@ public final class MockRouteEngine {
         return RouteGeometry.fromLatLngs(pts, false, false);
     }
 
+    public static RouteGeometry parseOsrmRouteJson(String json, boolean closedLoop) {
+        if (json == null || json.isEmpty()) return null;
+        try {
+            JSONObject root = new JSONObject(json);
+            if (!"Ok".equalsIgnoreCase(root.optString("code", ""))) return null;
+            JSONArray routes = root.optJSONArray("routes");
+            if (routes == null || routes.length() == 0) return null;
+            JSONObject r0 = routes.optJSONObject(0);
+            if (r0 == null) return null;
+            JSONObject geom = r0.optJSONObject("geometry");
+            if (geom == null) return null;
+            JSONArray coords = geom.optJSONArray("coordinates");
+            return parseLngLatCoordArray(coords, closedLoop, true);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     public static RouteGeometry parseBRouterGeoJson(String json) {
+        return parseBRouterGeoJson(json, false);
+    }
+
+    public static RouteGeometry parseBRouterGeoJson(String json, boolean closedLoop) {
         if (json == null || json.isEmpty()) return null;
         try {
             JSONObject root = new JSONObject(json);
@@ -281,42 +345,124 @@ public final class MockRouteEngine {
             JSONObject geom = feat.optJSONObject("geometry");
             if (geom == null) return null;
             JSONArray coords = geom.optJSONArray("coordinates");
-            if (coords == null || coords.length() < 2) return null;
-            double[] latLngs = new double[coords.length() * 2];
-            int count = 0;
-            for (int i = 0; i < coords.length(); i++) {
-                JSONArray c = coords.optJSONArray(i);
-                if (c == null || c.length() < 2) continue;
-                double lng = c.optDouble(0, Double.NaN);
-                double lat = c.optDouble(1, Double.NaN);
-                if (!isValidLatLng(lat, lng)) continue;
-                latLngs[count * 2] = lat;
-                latLngs[count * 2 + 1] = lng;
-                count++;
-            }
-            if (count < 2) return null;
-            if (count * 2 != latLngs.length) {
-                double[] trimmed = new double[count * 2];
-                System.arraycopy(latLngs, 0, trimmed, 0, trimmed.length);
-                latLngs = trimmed;
-            }
-            return RouteGeometry.fromLatLngs(latLngs, false, true);
+            return parseLngLatCoordArray(coords, closedLoop, true);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    /** Queries public BRouter car-fast endpoint for realistic street geometry between Start and Dest. */
+    private static RouteGeometry parseLngLatCoordArray(JSONArray coords, boolean closedLoop, boolean isRealRoad) {
+        if (coords == null || coords.length() < 2) return null;
+        double[] latLngs = new double[coords.length() * 2];
+        int count = 0;
+        for (int i = 0; i < coords.length(); i++) {
+            JSONArray c = coords.optJSONArray(i);
+            if (c == null || c.length() < 2) continue;
+            double lng = c.optDouble(0, Double.NaN);
+            double lat = c.optDouble(1, Double.NaN);
+            if (!isValidLatLng(lat, lng)) continue;
+            latLngs[count * 2] = lat;
+            latLngs[count * 2 + 1] = lng;
+            count++;
+        }
+        if (count < 2) return null;
+        if (count * 2 != latLngs.length) {
+            double[] trimmed = new double[count * 2];
+            System.arraycopy(latLngs, 0, trimmed, 0, trimmed.length);
+            latLngs = trimmed;
+        }
+        return RouteGeometry.fromLatLngs(latLngs, closedLoop, isRealRoad);
+    }
+
+    /** Routes point-to-point strictly on real car roads via OSRM (BRouter car-fast fallback). */
     public static RouteGeometry fetchRoadRoute(double sLat, double sLng, double dLat, double dLng) {
         try {
-            String url = String.format(Locale.ROOT,
+            String osrmUrl = String.format(Locale.ROOT,
+                    "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson&steps=false",
+                    sLng, sLat, dLng, dLat);
+            RouteGeometry osrm = parseOsrmRouteJson(httpGet(osrmUrl, 6000), false);
+            if (osrm != null) return osrm;
+        } catch (Throwable ignored) {}
+
+        try {
+            String brouterUrl = String.format(Locale.ROOT,
                     "https://brouter.de/brouter?lonlats=%.6f,%.6f|%.6f,%.6f&profile=car-fast&alternativeidx=0&format=geojson",
                     sLng, sLat, dLng, dLat);
-            String body = httpGet(url, 7000);
-            RouteGeometry parsed = parseBRouterGeoJson(body);
-            if (parsed != null) return parsed;
+            RouteGeometry br = parseBRouterGeoJson(httpGet(brouterUrl, 7000), false);
+            if (br != null) return br;
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    /** Builds a true road-snapped closed circuit loop around (centerLat, centerLng) via OSRM / BRouter. */
+    public static RouteGeometry fetchRoadLoop(double centerLat, double centerLng, float radiusM) {
+        double r = Math.max(250.0, Math.min(5000.0, radiusM));
+        double dLat = (r * 0.72) / 111_132.0;
+        double cosLat = Math.max(0.2, Math.cos(Math.toRadians(centerLat)));
+        double dLng = (r * 0.72) / (111_320.0 * cosLat);
+
+        // 4 compass anchors around center so OSRM forms a real drivable city/highway street loop back to start
+        double[] wLat = { centerLat + dLat, centerLat + dLat, centerLat - dLat, centerLat - dLat, centerLat + dLat };
+        double[] wLng = { centerLng - dLng, centerLng + dLng, centerLng + dLng, centerLng - dLng, centerLng - dLng };
+
+        try {
+            StringBuilder lonlats = new StringBuilder();
+            for (int i = 0; i < wLat.length; i++) {
+                if (i > 0) lonlats.append(';');
+                lonlats.append(String.format(Locale.ROOT, "%.6f,%.6f", wLng[i], wLat[i]));
+            }
+            String osrmUrl = "https://router.project-osrm.org/route/v1/driving/" + lonlats
+                    + "?overview=full&geometries=geojson&continue_straight=true&steps=false";
+            RouteGeometry osrm = parseOsrmRouteJson(httpGet(osrmUrl, 7000), true);
+            if (osrm != null && osrm.totalLengthM >= 400.0) return osrm;
+        } catch (Throwable ignored) {}
+
+        try {
+            StringBuilder brPts = new StringBuilder();
+            for (int i = 0; i < wLat.length; i++) {
+                if (i > 0) brPts.append('|');
+                brPts.append(String.format(Locale.ROOT, "%.6f,%.6f", wLng[i], wLat[i]));
+            }
+            String brouterUrl = "https://brouter.de/brouter?lonlats=" + brPts + "&profile=car-fast&alternativeidx=0&format=geojson";
+            RouteGeometry br = parseBRouterGeoJson(httpGet(brouterUrl, 8000), true);
+            if (br != null && br.totalLengthM >= 400.0) return br;
+        } catch (Throwable ignored) {}
+
+        return null;
+    }
+
+    public static SnappedPoint parseOsrmNearestJson(String json) {
+        if (json == null || json.isEmpty()) return null;
+        try {
+            JSONObject root = new JSONObject(json);
+            if (!"Ok".equalsIgnoreCase(root.optString("code", ""))) return null;
+            JSONArray wps = root.optJSONArray("waypoints");
+            if (wps == null || wps.length() == 0) return null;
+            JSONObject w = wps.optJSONObject(0);
+            if (w == null) return null;
+            JSONArray loc = w.optJSONArray("location");
+            if (loc == null || loc.length() < 2) return null;
+            double lng = loc.optDouble(0, Double.NaN);
+            double lat = loc.optDouble(1, Double.NaN);
+            if (!isValidLatLng(lat, lng)) return null;
+            String name = w.optString("name", "").trim();
+            double dist = w.optDouble("distance", 0.0);
+            return new SnappedPoint(lat, lng, name, dist);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Snaps any arbitrary coordinate strictly onto the nearest real drivable road via OSRM Nearest. */
+    public static SnappedPoint snapToNearestRoad(double lat, double lng) {
+        try {
+            String url = String.format(Locale.ROOT,
+                    "https://router.project-osrm.org/nearest/v1/driving/%.6f,%.6f?number=1",
+                    lng, lat);
+            return parseOsrmNearestJson(httpGet(url, 4000));
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static double[] parseLatLngInput(String raw) {
@@ -398,16 +544,16 @@ public final class MockRouteEngine {
         }
     }
 
-    /** Computes dynamic instantaneous speed (m/s) honoring corner slowdown and gentle jitter. */
+    /** Computes instantaneous speed (m/s), defaulting to exact cruise speed when jitter & cornerSlowdown are off. */
     public static float computeEffectiveSpeedMs(float targetKmh, float cornerFactor, boolean cornerSlowdown,
                                                 boolean jitter, long elapsedMs) {
         double kmh = Math.max(0.0, Math.min(250.0, targetKmh));
         if (kmh < 0.5) return 0f;
         if (cornerSlowdown && cornerFactor > 0.01f) {
-            kmh *= (1.0 - 0.48 * Math.min(1.0, cornerFactor));
+            kmh *= (1.0 - 0.42 * Math.min(1.0, cornerFactor));
         }
         if (jitter) {
-            double wave = 0.04 * Math.sin(elapsedMs / 3200.0) + 0.02 * Math.cos(elapsedMs / 1700.0);
+            double wave = 0.03 * Math.sin(elapsedMs / 3200.0) + 0.015 * Math.cos(elapsedMs / 1700.0);
             kmh *= (1.0 + wave);
         }
         return (float) Math.max(0.0, kmh / 3.6);
@@ -424,7 +570,7 @@ public final class MockRouteEngine {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setConnectTimeout(timeoutMs);
         conn.setReadTimeout(timeoutMs);
-        conn.setRequestProperty("User-Agent", "RouteMockGPS/1.0 (Android)");
+        conn.setRequestProperty("User-Agent", "RouteMockGPS/1.1 (Android)");
         conn.setRequestProperty("Accept", "application/json,application/geo+json");
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) {
@@ -433,8 +579,8 @@ public final class MockRouteEngine {
         }
         try (InputStream is = conn.getInputStream();
              BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            StringBuilder sb = new StringBuilder(2048);
-            char[] buf = new char[2048];
+            StringBuilder sb = new StringBuilder(4096);
+            char[] buf = new char[4096];
             int r;
             while ((r = br.read(buf)) >= 0) sb.append(buf, 0, r);
             return sb.toString();

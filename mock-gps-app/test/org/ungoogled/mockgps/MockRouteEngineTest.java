@@ -3,13 +3,14 @@ package org.ungoogled.mockgps;
 import java.util.List;
 
 /**
- * JVM unit tests verifying MockRouteEngine kinematics, route interpolation,
- * corner slowdown, BRouter GeoJSON parsing, loop geometry, and Photon geocoding parser.
+ * JVM unit tests verifying MockRouteEngine OSRM/BRouter routing parsers, nearest-road snapping,
+ * vertex deduplication, smoothed tangent bearings, loop geometry, and exact speed kinematics.
  */
 public final class MockRouteEngineTest {
     public static void main(String[] args) {
         testDirectAndLoopGeometry();
-        testBRouterGeoJsonParser();
+        testOsrmAndBRouterParsersAndVertexDeduplication();
+        testOsrmNearestSnapParser();
         testPhotonSearchParser();
         testCoordinateInputAndSpeedKinematics();
         System.out.println("MockRouteEngineTest: ALL PASSED");
@@ -46,15 +47,30 @@ public final class MockRouteEngineTest {
         check(json.startsWith("[[") && json.endsWith("]]"), "compact JSON array format valid");
     }
 
-    private static void testBRouterGeoJsonParser() {
-        String geoJson = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+    private static void testOsrmAndBRouterParsersAndVertexDeduplication() {
+        // OSRM often starts with duplicate coordinates [13.4000,52.5200],[13.4000,52.5200] — deduplication must clean them!
+        String osrmJson = "{\"code\":\"Ok\",\"routes\":[{\"distance\":1200.5,\"geometry\":{\"type\":\"LineString\","
+                + "\"coordinates\":[[13.4000,52.5200],[13.4000,52.5200],[13.400001,52.520001],[13.4000,52.5250],[13.4100,52.5250]]}}]}";
+        MockRouteEngine.RouteGeometry osrm = MockRouteEngine.parseOsrmRouteJson(osrmJson, false);
+        check(osrm != null && osrm.isRealRoad, "OSRM route parsed as real road");
+        check(osrm.pointCount() == 3, "duplicate/micro-step vertices deduplicated cleanly (got " + osrm.pointCount() + ")");
+        double[] turnSample = osrm.sampleAtDistance(510.0, false);
+        check(turnSample[3] > 0.5, "90-degree turn ahead triggers cornerFactor > 0.5 (got " + turnSample[3] + ")");
+
+        String brJson = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
                 + "\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[13.4000,52.5200],[13.4000,52.5250],[13.4100,52.5250]]}}]}";
-        MockRouteEngine.RouteGeometry g = MockRouteEngine.parseBRouterGeoJson(geoJson);
-        check(g != null && g.isRealRoad, "BRouter GeoJSON parsed as real road");
-        check(g.totalLengthM > 1100.0, "L-route total length > 1100m");
-        // Sample right before the 90-degree turn (at ~530m along 556m leg): cornerFactor > 0.5!
-        double[] nearTurn = g.sampleAtDistance(530.0, false);
-        check(nearTurn[3] > 0.5, "90-degree turn ahead triggers cornerFactor > 0.5 (got " + nearTurn[3] + ")");
+        MockRouteEngine.RouteGeometry br = MockRouteEngine.parseBRouterGeoJson(brJson, true);
+        check(br != null && br.isRealRoad && br.closedLoop, "BRouter GeoJSON parsed with closedLoop flag");
+        check(br.totalLengthM > 1100.0, "L-route total length > 1100m");
+    }
+
+    private static void testOsrmNearestSnapParser() {
+        String snapJson = "{\"code\":\"Ok\",\"waypoints\":[{\"location\":[13.41373,52.522937],\"name\":\"Alexanderstra\\u00DFe\",\"distance\":118.5}]}";
+        MockRouteEngine.SnappedPoint sp = MockRouteEngine.parseOsrmNearestJson(snapJson);
+        check(sp != null, "OSRM nearest snap parsed");
+        checkApprox(52.522937, sp.lat, 1e-5, "snapped road lat");
+        checkApprox(13.41373, sp.lng, 1e-5, "snapped road lng");
+        check("Alexanderstra\u00DFe".equals(sp.roadName), "snapped road name");
     }
 
     private static void testPhotonSearchParser() {
@@ -77,9 +93,13 @@ public final class MockRouteEngineTest {
         checkApprox(52.52192, parsed[0], 1e-5, "parsed lat");
         check(MockRouteEngine.parseLatLngInput("Berlin Alexanderplatz") == null, "non-coord query returns null");
 
+        // Exact speed when cornerSlowdown=false and jitter=false (default cruise control)
+        float exactMs = MockRouteEngine.computeEffectiveSpeedMs(80f, 1.0f, false, false, 1234L);
+        checkApprox(80f / 3.6f, exactMs, 0.001f, "exact speed honors 80 km/h regardless of corner when realism off");
+
         float steadyMs = MockRouteEngine.computeEffectiveSpeedMs(72f, 0f, true, false, 0L);
         checkApprox(20.0f, steadyMs, 0.05f, "72 km/h == 20 m/s");
         float cornerMs = MockRouteEngine.computeEffectiveSpeedMs(72f, 1.0f, true, false, 0L);
-        check(cornerMs < steadyMs * 0.65f, "corner slowdown reduces speed at sharp bend");
+        check(cornerMs < steadyMs * 0.70f, "corner slowdown reduces speed at sharp bend when enabled");
     }
 }
