@@ -134,6 +134,7 @@ final class TestHarness {
 
         SavedOnMap.clearRouteDrawn();
         SavedOnMap.resetWatchdogForTest();
+        GpsSpoofer.resetForTests();
         MobileSpeedCameras.ON = false;
         Looper.drainMainLooper();
         MobileSpeedCameras.ON = true;

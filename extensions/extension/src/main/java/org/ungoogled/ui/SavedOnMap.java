@@ -190,7 +190,7 @@ public final class SavedOnMap {
     }
 
     private static boolean isNavActiveNow() {
-        return MobileSpeedCameras.isNavOrDebugActive()
+        return MobileSpeedCameras.isNavigating()
                 || (Shapes.speedCamerasPatched() && SpeedCameras.navigatingNow())
                 || (Shapes.navCamAt > 0L && (SystemClock.uptimeMillis() - Shapes.navCamAt) < 10_000L);
     }
