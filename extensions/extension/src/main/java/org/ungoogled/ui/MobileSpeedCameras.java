@@ -2219,7 +2219,7 @@ public final class MobileSpeedCameras {
      * - Only on initial cold start (fetchedAtElapsed == 0L && lastLocation == null) or manual retry
      *   does it fall back to the live map camera viewport.
      */
-    private static double[] resolveQueryCoords(boolean preferMapOnManualRetry) {
+    static double[] resolveQueryCoords(boolean preferMapOnManualRetry) {
         Location l = lastLocation;
         MapViewport vp = (!navigating) ? readMapViewportOnly(null) : null;
         if (preferMapOnManualRetry && vp != null) {
@@ -2237,6 +2237,7 @@ public final class MobileSpeedCameras {
             lastCoordSource = "cached";
             return new double[]{BlitzerApiClient.fetchedLat, BlitzerApiClient.fetchedLng};
         }
+        if (vp == null) vp = readMapViewportOnly(null);
         if (vp != null) {
             lastCoordSource = "map";
             return new double[]{vp.lat, vp.lng};

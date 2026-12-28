@@ -24,6 +24,7 @@ final class TransitAndNavLifecycleTest {
         testActiveDrivingNavAlwaysUsesOverlayPinsWithoutDoubleNativePins();
         testTickerWatchdogPreservesNavWithDefaultSettings();
         testNavSheetClipAndDrawableGuardsPreventPinCollapse();
+        testNavPreNavDrivingModeAndColdStartViewportFallback();
     }
 
     private static void testTransitSessionSuppressesAlertsWithoutKillingBrowsePins() {
@@ -446,5 +447,77 @@ final class TransitAndNavLifecycleTest {
         TestHarness.assertEquals(620,
                 MobileCameraOverlay.computeSheetTopPx(winTop, winH, d, false, 2, brTop, brBot, brW, brH, minBaseW),
                 "browse mode pulled-up sheet must climb onto its contiguous handle bar");
+
+        // 2e. Punch-hole/cutout portrait nav HUD wrapper (~6.5% top inset, 75% screen height) & landscape wrapper
+        //     must be ignored during navigation so marker clipH never collapses
+        int[] cutoutTop = new int[]{145};
+        int[] cutoutBot = new int[]{1800};
+        int[] cutoutW = new int[]{1080};
+        int[] cutoutH = new int[]{1655};
+        TestHarness.assertEquals(-1,
+                MobileCameraOverlay.computeSheetTopPx(winTop, winH, d, true, 1, cutoutTop, cutoutBot, cutoutW, cutoutH, minBaseW),
+                "cutout-below HUD wrapper (~6.5% top, 75% height) during nav must not collapse clipH");
+
+        int landH = 1080;
+        int landMinW = 960;
+        int[] landTop = new int[]{110, 920};
+        int[] landBot = new int[]{920, 1080};
+        int[] landW = new int[]{1920, 1920};
+        int[] landHArr = new int[]{810, 160};
+        TestHarness.assertEquals(920,
+                MobileCameraOverlay.computeSheetTopPx(winTop, landH, d, true, 2, landTop, landBot, landW, landHArr, landMinW),
+                "landscape HUD wrapper (~10% top, 75% height) must not override bottom ETA bar");
+    }
+
+    private static void testNavPreNavDrivingModeAndColdStartViewportFallback() {
+        TestHarness.resetAllState();
+        TestHarness.ensureApp();
+        MobileSpeedCameras.ON = true;
+        MobileSpeedCameras.MAP = true;
+        MobileSpeedCameras.NAV = true;
+
+        // 1. Pre-nav driving heartbeat right before navCam() flips navigating=true must survive nav transition
+        //    and prevent a transient minModeStyle(false) from killing nav pins
+        Steer.onLiveDrivingStyle(true);
+        SystemClock.advanceTestMs(400L);
+        MobileSpeedCameras.applyNavigatingState(true);
+        Looper.drainMainLooper();
+        Steer.onLiveDrivingStyle(false);
+        Looper.drainMainLooper();
+        TestHarness.assertFalse(Steer.isNonDrivingNavSuppressed(),
+                "pre-nav driving heartbeat within 5s must block spurious onLiveDrivingStyle(false) in nav");
+        TestHarness.assertTrue(MobileSpeedCameras.isRealNavPinOverlayActive(),
+                "nav pin overlay must stay active when pre-nav driving signal fired");
+
+        // 2. Directions preview in MODE_DRIVE (0) held for >15s (e.g., 45s) before tapping Start must still
+        //    remember driving mode and resist spurious minModeStyle(false)
+        TestHarness.resetAllState();
+        MobileSpeedCameras.ON = true;
+        MobileSpeedCameras.MAP = true;
+        MobileSpeedCameras.NAV = true;
+        Steer.directionsMode = 0; // MODE_DRIVE
+        Steer.directionsModeElapsed = SystemClock.elapsedRealtime();
+        Steer.routeClosedSinceSession = false;
+        SystemClock.advanceTestMs(45_000L);
+        MobileSpeedCameras.applyNavigatingState(true);
+        Looper.drainMainLooper();
+        Steer.onLiveDrivingStyle(false);
+        Looper.drainMainLooper();
+        TestHarness.assertFalse(Steer.isNonDrivingNavSuppressed(),
+                "MODE_DRIVE held >15s before Start must remain unsuppressed on spurious minModeStyle(false)");
+        TestHarness.assertTrue(MobileSpeedCameras.isRealNavPinOverlayActive(),
+                "nav pin overlay must stay active after >15s MODE_DRIVE route preview");
+
+        // 3. Cold-start nav without lastLocation and without BlitzerApiClient cache must fall back to map viewport
+        MobileSpeedCameras.lastLocation = null;
+        BlitzerApiClient.fetchedLat = Double.NaN;
+        BlitzerApiClient.fetchedLng = Double.NaN;
+        MapsCameraBridge.lastLiveCamLat = 48.137154;
+        MapsCameraBridge.lastLiveCamLng = 11.576124;
+        MapsCameraBridge.lastLiveCamZoom = 15.0f;
+        double[] coords = MobileSpeedCameras.resolveQueryCoords(false);
+        TestHarness.assertNotNull(coords, "cold-start nav without GPS fix must resolve map camera viewport coords");
+        TestHarness.assertApprox(48.137154, coords[0], 1e-5, "resolved cold-start nav lat");
+        TestHarness.assertApprox(11.576124, coords[1], 1e-5, "resolved cold-start nav lng");
     }
 }

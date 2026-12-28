@@ -1588,7 +1588,9 @@ final class MobileCameraOverlay {
             if (bg != null && v.getWidth() >= w * 0.45f && v.getHeight() >= minH && paintedDrawable(bg)) {
                 v.getLocationOnScreen(SHEET_VIEW_LOC);
                 int relTop = SHEET_VIEW_LOC[1] - winTop;
-                boolean fullScreenSpan = relTop <= h * 0.05f && v.getHeight() >= h * 0.90f;
+                float d = v.getResources().getDisplayMetrics().density;
+                int topSpanLimit = Math.max(Math.round(h * 0.14f), sheetTopInsetPx + Math.round(48f * d));
+                boolean fullScreenSpan = relTop <= topSpanLimit && v.getHeight() >= h * 0.72f;
                 // Ignore transparent/wrapper full-screen containers even when mapAncestors != null;
                 // in browse mode only keep genuine opaque full-screen place sheets.
                 boolean isFallbackWindow = fullScreenSpan
@@ -1657,7 +1659,8 @@ final class MobileCameraOverlay {
             int visW = candVisW[i];
             int vh = candH[i];
             if (visW < minBaseW || vh < minBaseH) continue;
-            if (isNav && (top - winTop) <= winH * 0.06f && vh >= winH * 0.78f) {
+            int navWrapperTopLimit = Math.max(Math.round(winH * 0.14f), Math.round(56f * density));
+            if (isNav && (top - winTop) <= navWrapperTopLimit && vh >= winH * 0.68f) {
                 continue;
             }
             if (bot >= minBottomReach) {

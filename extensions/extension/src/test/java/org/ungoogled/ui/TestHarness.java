@@ -129,6 +129,7 @@ final class TestHarness {
         Steer.routeClosedSinceSession = false;
         Steer.navSessionStartElapsed = 0L;
         Steer.lastLiveDrivingSignalElapsed = 0L;
+        Steer.lastPreNavDrivingSignalElapsed = 0L;
         Steer.session(null);
         MapsCameraBridge.flushForNavTransition(false);
 
