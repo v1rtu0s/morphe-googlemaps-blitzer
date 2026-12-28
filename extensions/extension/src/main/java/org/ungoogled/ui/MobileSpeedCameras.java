@@ -2539,6 +2539,11 @@ public final class MobileSpeedCameras {
         return true;
     }
 
+    static boolean passesCurrentMapFilter(MobileCamera cam) {
+        int idx = Math.max(0, Math.min(CONFIRM_THRESHOLDS.length - 1, MIN_CONFIRMS_IDX));
+        return passesTypeAndConfirmFilter(cam, CONFIRM_THRESHOLDS[idx], FILTER_REDLIGHT, POLICE);
+    }
+
     /**
      * Returns the exact list of speed cameras currently rendered as native Google Maps icons via SavedOnMap,
      * so the temporary pulsing red glow indicator highlights the exact same traps.

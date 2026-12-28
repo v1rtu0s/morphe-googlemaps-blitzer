@@ -134,6 +134,7 @@ final class TestHarness {
 
         SavedOnMap.clearRouteDrawn();
         SavedOnMap.resetWatchdogForTest();
+        MobileCameraOverlay.resetSpotlightStateForTest();
         MobileSpeedCameras.ON = false;
         Looper.drainMainLooper();
         MobileSpeedCameras.ON = true;

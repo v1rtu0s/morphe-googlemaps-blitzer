@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.List;
+import java.util.Set;
 
 /**
  * UI overlays for MobileSpeedCameras:
@@ -103,6 +104,7 @@ final class MobileCameraOverlay {
     private static DebugHudView debugHudView;
 
     private static final long PULSE_DURATION_MS = 2_800L;
+    private static final long PIN_REVEAL_DURATION_MS = 1_650L;
     private static final long WATCHER_GLOW_DURATION_MS = 6_200L;
     private static final long RED_FLASH_DURATION_MS = 620L;
 
@@ -111,6 +113,9 @@ final class MobileCameraOverlay {
     private static volatile long scanRevealElapsed;
     private static volatile long pulseStartElapsed;
     private static volatile long pulseEndElapsed;
+    private static volatile long pinRevealStartElapsed;
+    private static volatile long pinRevealEndElapsed;
+    private static volatile Set<String> pinRevealIds = Collections.emptySet();
     private static volatile long lastFabTapElapsed;
 
     // Active navigation / watcher alert & red flash state (updated on main thread)
@@ -240,6 +245,13 @@ final class MobileCameraOverlay {
         }
         MAIN.removeCallbacks(SPOTLIGHT_EXPIRE);
         spotlightOpen = false;
+        scanStartedElapsed = 0L;
+        scanRevealElapsed = 0L;
+        pulseStartElapsed = 0L;
+        pulseEndElapsed = 0L;
+        pinRevealStartElapsed = 0L;
+        pinRevealEndElapsed = 0L;
+        pinRevealIds = Collections.emptySet();
         resetNavLayoutStability();
         lastAppliedMarkerClipH = Integer.MIN_VALUE;
         lastAppliedMarkerClipTop = Integer.MIN_VALUE;
@@ -260,6 +272,9 @@ final class MobileCameraOverlay {
         scanStartedElapsed = 0L;
         pulseStartElapsed = 0L;
         pulseEndElapsed = 0L;
+        pinRevealStartElapsed = 0L;
+        pinRevealEndElapsed = 0L;
+        pinRevealIds = Collections.emptySet();
         lastFabTapElapsed = 0L;
         redFlashStartElapsed = 0L;
         dismissedAlertId = null;
@@ -325,11 +340,26 @@ final class MobileCameraOverlay {
     static void notifyScanFinished() {
         long now = SystemClock.elapsedRealtime();
         if (spotlightOpen) {
-            scanRevealElapsed = now;
-            pulseEndElapsed = Math.max(pulseEndElapsed, now + 2_400L);
+            if (!MobileSpeedCameras.hasAnyActiveMapCameras() || (now - pulseStartElapsed) > 900L) {
+                scanRevealElapsed = now + 90L;
+            }
+            pulseEndElapsed = Math.max(pulseEndElapsed, now + 2_490L);
             scheduleSpotlightExpire(pulseEndElapsed - now + 40L);
         }
         MAIN.post(new SyncRunnable());
+    }
+
+    static void notifyNewlyFoundTraps(Set<String> addedIds) {
+        if (addedIds == null || addedIds.isEmpty()) return;
+        if (!MobileSpeedCameras.ON || !MobileSpeedCameras.MAP || MobileSpeedCameras.BATTERY_SAVER
+                || MobileSpeedCameras.isNavigatingSnapshot()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        pinRevealIds = addedIds;
+        pinRevealStartElapsed = now + 90L;
+        pinRevealEndElapsed = pinRevealStartElapsed + PIN_REVEAL_DURATION_MS;
+        MAIN.post(new PulseResetRunnable());
     }
 
     static void notifyBackgroundPollFinished() {
@@ -640,6 +670,11 @@ final class MobileCameraOverlay {
             spotlightOpen = false;
             MobileSpeedCameras.invalidateAndRefreshMapPins();
         }
+        if (pinRevealEndElapsed > 0L && now >= pinRevealEndElapsed) {
+            pinRevealStartElapsed = 0L;
+            pinRevealEndElapsed = 0L;
+            pinRevealIds = Collections.emptySet();
+        }
 
         MobileSpeedCameras.MobileCamera wakeCam = MobileSpeedCameras.activeWatcherWakeCam();
 
@@ -691,10 +726,13 @@ final class MobileCameraOverlay {
                 && !covered
                 && (now - MobileSpeedCameras.watcherWakeElapsed()) < WATCHER_GLOW_DURATION_MS;
 
-        // Refined sonar wavefront + exact-on-icon glowing pulse overlay (Overlay mode only)
-        boolean needSpotlight = MobileSpeedCameras.useOverlayMarkers()
-                && !inRoutePreview && !covered && !fullSheetCovered
-                && ((spotlightOpen && now < pulseEndElapsed) || watcherGlow);
+        boolean pinRevealActive = pinRevealStartElapsed > 0L
+                && now < pinRevealEndElapsed
+                && !pinRevealIds.isEmpty();
+
+        // Refined sonar wavefront + exact-on-icon glowing pulse overlay (both native Google pins & overlay badges)
+        boolean needSpotlight = !inRoutePreview && !covered && !fullSheetCovered
+                && ((spotlightOpen && now < pulseEndElapsed) || watcherGlow || pinRevealActive);
         if (needSpotlight) {
             if (spotlightView != null && spotlightView.getParent() != decor) {
                 spotlightView.stopFrames();
@@ -2290,6 +2328,9 @@ final class MobileCameraOverlay {
             scanRevealElapsed = 0L;
             pulseStartElapsed = 0L;
             pulseEndElapsed = 0L;
+            pinRevealStartElapsed = 0L;
+            pinRevealEndElapsed = 0L;
+            pinRevealIds = Collections.emptySet();
             if (watcherAlertMode) {
                 watcherAlertMode = false;
                 clearNavAlertOnMain();
@@ -2986,9 +3027,15 @@ final class MobileCameraOverlay {
             boolean watcherActive = MobileSpeedCameras.hasFreshWatcherWake()
                     && (now - MobileSpeedCameras.watcherWakeElapsed()) < WATCHER_GLOW_DURATION_MS;
             boolean scanActive = spotlightOpen && (now < pulseEndElapsed || MobileSpeedCameras.isBusy());
-            if (!running || !isAttachedToWindow() || (!scanActive && !watcherActive)) {
+            boolean revealActive = pinRevealStartElapsed > 0L && now < pinRevealEndElapsed && !pinRevealIds.isEmpty();
+            if (!running || !isAttachedToWindow() || (!scanActive && !watcherActive && !revealActive)) {
                 running = false;
-                if (!scanActive && !watcherActive) {
+                if (!scanActive && !watcherActive && !revealActive) {
+                    if (pinRevealEndElapsed > 0L && now >= pinRevealEndElapsed) {
+                        pinRevealStartElapsed = 0L;
+                        pinRevealEndElapsed = 0L;
+                        pinRevealIds = Collections.emptySet();
+                    }
                     detachView(this);
                     if (spotlightView == this) spotlightView = null;
                 }
@@ -3087,9 +3134,21 @@ final class MobileCameraOverlay {
 
             if (vp == null) return;
 
-            List<MobileSpeedCameras.MobileCamera> baseCams = spotlightOpen
-                    ? MobileSpeedCameras.spotlightCameras(vp)
-                    : Collections.emptyList();
+            Set<String> revealIds = pinRevealIds;
+            boolean revealActive = pinRevealStartElapsed > 0L
+                    && now < pinRevealEndElapsed
+                    && !revealIds.isEmpty();
+
+            boolean nativePins = !MobileSpeedCameras.useOverlayMarkers() && !SavedOnMap.isNativePinsFailsafeActive();
+            List<MobileSpeedCameras.MobileCamera> baseCams = Collections.emptyList();
+            if (spotlightOpen || revealActive) {
+                if (nativePins) {
+                    baseCams = MobileSpeedCameras.activeMapCameras();
+                }
+                if (baseCams.isEmpty()) {
+                    baseCams = MobileSpeedCameras.spotlightCameras(vp);
+                }
+            }
             List<MobileSpeedCameras.MobileCamera> drawCams = baseCams;
             if (wakeCam != null) {
                 boolean present = false;
@@ -3116,6 +3175,10 @@ final class MobileCameraOverlay {
             int drawn = 0;
             for (int i = 0; i < drawCams.size() && drawn < 48; i++) {
                 MobileSpeedCameras.MobileCamera cam = drawCams.get(i);
+                boolean isWakeTarget = wakeCam != null && wakeCam.id.equals(cam.id);
+                boolean isPinRevealTarget = revealActive && revealIds.contains(cam.id);
+                if (!isWakeTarget && !inScanAnim && !isPinRevealTarget) continue;
+
                 if (!projector.project(cam.lat, cam.lng, screenXYP)) continue;
                 float sx = screenXYP[0];
                 float sy = screenXYP[1];
@@ -3126,10 +3189,15 @@ final class MobileCameraOverlay {
                     continue;
                 }
 
-                boolean isWakeTarget = wakeCam != null && wakeCam.id.equals(cam.id);
-                float baseR = CameraScreenProjector.roadPinBaseRadiusDp(isWakeTarget, false);
+                float pinScale = nativePins ? (0.84f + 0.16f * persp) : persp;
+                float baseR = nativePins
+                        ? (isWakeTarget ? 13.5f : 11.0f)
+                        : CameraScreenProjector.roadPinBaseRadiusDp(isWakeTarget, false);
+                float headOffsetDp = nativePins
+                        ? (isWakeTarget ? 16.5f : 14.0f)
+                        : CameraScreenProjector.roadPinHeadOffsetDp(isWakeTarget, false);
                 float ix = sx;
-                float iy = sy - CameraScreenProjector.roadPinHeadOffsetDp(isWakeTarget, false) * d * persp;
+                float iy = sy - headOffsetDp * d * pinScale;
 
                 float breathPhase;
                 float ringPhase;
@@ -3143,8 +3211,7 @@ final class MobileCameraOverlay {
                     envAlpha = fadeIn * fadeOut;
                     breathPhase = (ageW % 1_350L) / 1_350f;
                     ringPhase = (ageW % 1_250L) / 1_250f;
-                } else {
-                    if (!inScanAnim) continue;
+                } else if (inScanAnim) {
                     float distFromOrig = (float) Math.hypot(ix - origX, iy - origY);
                     float normDist = Math.max(0f, Math.min(1f, distFromOrig / Math.max(1f, maxDiag * 0.65f)));
                     long staggerMs = Math.min(360L, Math.round(normDist * 360f));
@@ -3156,6 +3223,15 @@ final class MobileCameraOverlay {
                     envAlpha = fadeIn * fadeOut;
                     breathPhase = (iconAge % 1_050L) / 1_050f;
                     ringPhase = (iconAge % 1_000L) / 1_000f;
+                } else {
+                    long iconAge = now - pinRevealStartElapsed;
+                    if (iconAge < 0L || iconAge >= PIN_REVEAL_DURATION_MS) continue;
+                    float totalT = iconAge / (float) PIN_REVEAL_DURATION_MS;
+                    float fadeIn = (float) Math.sin(Math.min(1f, iconAge / 200f) * (Math.PI * 0.5));
+                    float fadeOut = (float) Math.pow(Math.max(0f, 1f - totalT), 1.3);
+                    envAlpha = fadeIn * fadeOut * 0.92f;
+                    breathPhase = (iconAge % 950L) / 950f;
+                    ringPhase = (iconAge % 850L) / 850f;
                 }
 
                 if (envAlpha <= 0.02f) continue;
@@ -3164,11 +3240,11 @@ final class MobileCameraOverlay {
                 // Tiny grounded anchor dot at exact coordinate tip
                 int tipA = Math.round(envAlpha * 115f);
                 anchorGlowPaint.setColor((tipA << 24) | 0x00D93025);
-                canvas.drawCircle(sx, sy, 2.0f * d * persp, anchorGlowPaint);
+                canvas.drawCircle(sx, sy, 2.0f * d * pinScale, anchorGlowPaint);
 
                 // Soft radial halo breathing cleanly behind the pin head
                 float breathWave = 0.5f - 0.5f * (float) Math.cos(breathPhase * Math.PI * 2.0);
-                float glowR = ((isWakeTarget ? 22f : 18.5f) + 3.8f * breathWave) * d * persp;
+                float glowR = ((isWakeTarget ? 22f : 18.5f) + 3.8f * breathWave) * d * pinScale;
                 float gScale = Math.max(0.1f, glowR / 100f);
                 shaderMatrix.setScale(gScale, gScale);
                 shaderMatrix.postTranslate(ix, iy);
@@ -3176,19 +3252,19 @@ final class MobileCameraOverlay {
                 iconGlowPaint.setAlpha(Math.round(envAlpha * (isWakeTarget ? 215f : 175f)));
                 canvas.drawCircle(ix, iy, glowR, iconGlowPaint);
 
-                // Crisp rim highlight concentric with the speed-limit roundel
+                // Crisp rim highlight concentric with the speed-limit roundel / native pin head
                 int rimA = Math.round(envAlpha * (105f + 85f * breathWave));
-                iconRimPaint.setStrokeWidth(1.4f * d * persp);
+                iconRimPaint.setStrokeWidth(1.4f * d * pinScale);
                 iconRimPaint.setColor((rimA << 24) | 0x00EA4335);
-                canvas.drawCircle(ix, iy, (baseR + 0.8f) * d * persp, iconRimPaint);
+                canvas.drawCircle(ix, iy, (baseR + 0.8f) * d * pinScale, iconRimPaint);
 
                 // Dual staggered cubic-out pulse rings
                 float pulseStartDp = baseR + 0.4f;
                 float ease1 = 1f - (1f - ringPhase) * (1f - ringPhase) * (1f - ringPhase);
-                float pulseR1 = (pulseStartDp + ease1 * (isWakeTarget ? 15.5f : 12.5f)) * d * persp;
+                float pulseR1 = (pulseStartDp + ease1 * (isWakeTarget ? 15.5f : 12.5f)) * d * pinScale;
                 int pulseA1 = Math.round(envAlpha * (1f - ringPhase) * (isWakeTarget ? 180f : 145f));
                 if (pulseA1 > 3) {
-                    iconPulsePaint.setStrokeWidth((1.65f - 0.85f * ringPhase) * d * persp);
+                    iconPulsePaint.setStrokeWidth((1.65f - 0.85f * ringPhase) * d * pinScale);
                     iconPulsePaint.setColor((pulseA1 << 24) | 0x00D93025);
                     canvas.drawCircle(ix, iy, pulseR1, iconPulsePaint);
                 }
@@ -3196,10 +3272,10 @@ final class MobileCameraOverlay {
                 float phase2 = ringPhase + 0.5f;
                 if (phase2 >= 1f) phase2 -= 1f;
                 float ease2 = 1f - (1f - phase2) * (1f - phase2) * (1f - phase2);
-                float pulseR2 = (pulseStartDp + ease2 * (isWakeTarget ? 15.5f : 12.5f)) * d * persp;
+                float pulseR2 = (pulseStartDp + ease2 * (isWakeTarget ? 15.5f : 12.5f)) * d * pinScale;
                 int pulseA2 = Math.round(envAlpha * (1f - phase2) * (isWakeTarget ? 125f : 100f));
                 if (pulseA2 > 3) {
-                    iconPulsePaint.setStrokeWidth((1.35f - 0.7f * phase2) * d * persp);
+                    iconPulsePaint.setStrokeWidth((1.35f - 0.7f * phase2) * d * pinScale);
                     iconPulsePaint.setColor((pulseA2 << 24) | 0x00EA4335);
                     canvas.drawCircle(ix, iy, pulseR2, iconPulsePaint);
                 }
@@ -5226,5 +5302,35 @@ final class MobileCameraOverlay {
             hi--;
         }
         return s.substring(0, hi) + ell;
+    }
+
+    static boolean shouldShowSpotlightForTest() {
+        if (!MobileSpeedCameras.ON || !MobileSpeedCameras.MAP || MobileSpeedCameras.BATTERY_SAVER
+                || MobileSpeedCameras.isNavigatingSnapshot()) {
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        boolean scanOpen = spotlightOpen && now < pulseEndElapsed;
+        boolean pinReveal = pinRevealStartElapsed > 0L && now < pinRevealEndElapsed && !pinRevealIds.isEmpty();
+        return scanOpen || pinReveal;
+    }
+
+    static boolean hasPinRevealIdForTest(String id) {
+        return id != null
+                && pinRevealStartElapsed > 0L
+                && SystemClock.elapsedRealtime() < pinRevealEndElapsed
+                && pinRevealIds.contains(id);
+    }
+
+    static void resetSpotlightStateForTest() {
+        MAIN.removeCallbacks(SPOTLIGHT_EXPIRE);
+        spotlightOpen = false;
+        scanStartedElapsed = 0L;
+        scanRevealElapsed = 0L;
+        pulseStartElapsed = 0L;
+        pulseEndElapsed = 0L;
+        pinRevealStartElapsed = 0L;
+        pinRevealEndElapsed = 0L;
+        pinRevealIds = Collections.emptySet();
     }
 }
