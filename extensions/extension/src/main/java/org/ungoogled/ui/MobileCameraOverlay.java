@@ -937,6 +937,9 @@ final class MobileCameraOverlay {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 decor.addView(navRoadMarkersView, rmp);
             }
+            if (navRoadMarkersView.getVisibility() != View.VISIBLE) {
+                navRoadMarkersView.setVisibility(View.VISIBLE);
+            }
             try { decor.bringChildToFront(navRoadMarkersView); } catch (Throwable ignored) {}
             ensureSheetCoverWatch(decor, true);
             navRoadMarkersView.syncFrames();
@@ -1174,6 +1177,9 @@ final class MobileCameraOverlay {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 int at = Math.max(0, host.getChildCount() - 1);
                 host.addView(navRoadMarkersView, at, rmp);
+            }
+            if (navRoadMarkersView.getVisibility() != View.VISIBLE) {
+                navRoadMarkersView.setVisibility(View.VISIBLE);
             }
             navRoadMarkersView.setClipBounds(null);
             navRoadMarkersView.setBottomSheetTopY(-1);
@@ -1575,17 +1581,18 @@ final class MobileCameraOverlay {
             return;
         }
         boolean isMapAncestor = containsIdentity(mapAncestors, v);
-        if (!isMapAncestor) {
+        boolean isRootContainer = v.getParent() == null || v.getRootView() == v
+                || v.getId() == android.R.id.content;
+        if (!isMapAncestor && !isRootContainer) {
             Drawable bg = v.getBackground();
             if (bg != null && v.getWidth() >= w * 0.45f && v.getHeight() >= minH && paintedDrawable(bg)) {
-                boolean isFallbackWindow = false;
-                if (mapAncestors == null) {
-                    v.getLocationOnScreen(SHEET_VIEW_LOC);
-                    int relTop = SHEET_VIEW_LOC[1] - winTop;
-                    isFallbackWindow = v.getParent() == null || v.getRootView() == v
-                            || v.getId() == android.R.id.content
-                            || (relTop <= h * 0.05f && v.getHeight() >= h * 0.90f);
-                }
+                v.getLocationOnScreen(SHEET_VIEW_LOC);
+                int relTop = SHEET_VIEW_LOC[1] - winTop;
+                boolean fullScreenSpan = relTop <= h * 0.05f && v.getHeight() >= h * 0.90f;
+                // Ignore transparent/wrapper full-screen containers even when mapAncestors != null;
+                // in browse mode only keep genuine opaque full-screen place sheets.
+                boolean isFallbackWindow = fullScreenSpan
+                        && (MobileSpeedCameras.isNavigating() || !hasSolidOpaqueFillDrawable(bg, 0));
                 if (!isFallbackWindow) {
                     SHEET_COVER_VIEWS.add(new WeakReference<>(v));
                 }
@@ -1631,6 +1638,56 @@ final class MobileCameraOverlay {
     }
 
     /**
+     * Pure-coordinate sheet-top resolver extracted for zero-allocation PreDraw use and JVM testing.
+     */
+    static int computeSheetTopPx(int winTop, int winH, float density, boolean isNav,
+                                  int nCand, int[] candTop, int[] candBot, int[] candVisW, int[] candH,
+                                  int minBaseW) {
+        if (winH <= 0 || nCand <= 0) return -1;
+        int minBottomReach = winTop + Math.round(winH * 0.78f);
+        int minBaseH = Math.max(Math.round(24f * density), Math.round(winH * 0.05f));
+        int minHeaderH = Math.round(12f * density);
+        int maxHeaderH = Math.round(winH * 0.24f);
+        int navFloorTop = winTop + Math.round(winH * 0.34f);
+
+        int sheetTop = Integer.MAX_VALUE;
+        for (int i = 0; i < nCand; i++) {
+            int top = candTop[i];
+            int bot = candBot[i];
+            int visW = candVisW[i];
+            int vh = candH[i];
+            if (visW < minBaseW || vh < minBaseH) continue;
+            if (isNav && (top - winTop) <= winH * 0.06f && vh >= winH * 0.78f) {
+                continue;
+            }
+            if (bot >= minBottomReach) {
+                int clampedTop = Math.max(winTop, top);
+                if (clampedTop < sheetTop) {
+                    sheetTop = clampedTop;
+                }
+            }
+        }
+        if (sheetTop == Integer.MAX_VALUE) return -1;
+
+        int touchTol = Math.round(6f * density);
+        for (int pass = 0; pass < 4 && sheetTop > winTop; pass++) {
+            int nextTop = sheetTop;
+            for (int i = 0; i < nCand; i++) {
+                if (candVisW[i] >= minBaseW && candH[i] >= minHeaderH && candH[i] <= maxHeaderH
+                        && candTop[i] < nextTop
+                        && candBot[i] >= sheetTop - touchTol) {
+                    int cand = Math.max(winTop, candTop[i]);
+                    if (isNav && cand < navFloorTop) continue;
+                    nextTop = cand;
+                }
+            }
+            if (nextTop == sheetTop) break;
+            sheetTop = nextTop;
+        }
+        return sheetTop;
+    }
+
+    /**
      * Returns the exact live screen Y coordinate of the highest top edge of any opaque pull-up
      * bottom sheet/list covering the lower part of the map, or -1 if none.
      * Zero allocations — safe to invoke inside OnPreDrawListener at 60/120 Hz.
@@ -1646,12 +1703,8 @@ final class MobileCameraOverlay {
         int winBot = winTop + h;
 
         int nCand = 0;
-        int sheetTop = Integer.MAX_VALUE;
-        int minBottomReach = winTop + Math.round(h * 0.78f);
-        int minBaseH = Math.max(Math.round(24f * d), Math.round(h * 0.05f));
         int minHeaderH = Math.round(12f * d);
         int minBaseW = Math.round(w * 0.50f);
-        int minHeaderW = Math.round(w * 0.55f);
         int onScreenCutoff = winBot - Math.round(4f * d);
         int topEdgeCutoff = winTop + Math.round(4f * d);
 
@@ -1672,13 +1725,6 @@ final class MobileCameraOverlay {
             if (visW < minBaseW) continue;
             if (top >= onScreenCutoff || bot <= topEdgeCutoff) continue;
 
-            if (bot >= minBottomReach && vh >= minBaseH) {
-                int clampedTop = Math.max(winTop, top);
-                if (clampedTop < sheetTop) {
-                    sheetTop = clampedTop;
-                }
-            }
-
             if (nCand < CAND_TOP.length) {
                 CAND_TOP[nCand] = top;
                 CAND_BOT[nCand] = bot;
@@ -1688,24 +1734,8 @@ final class MobileCameraOverlay {
             }
         }
 
-        if (sheetTop == Integer.MAX_VALUE) return -1;
-
-        // Climb contiguous wide opaque headers / drag-handle bars / stacked cards touching the sheet top
-        int touchTol = Math.round(6f * d);
-        for (int pass = 0; pass < 4 && sheetTop > winTop; pass++) {
-            int nextTop = sheetTop;
-            for (int i = 0; i < nCand; i++) {
-                if (CAND_VIS_W[i] >= minHeaderW && CAND_H[i] >= minHeaderH
-                        && CAND_TOP[i] < nextTop
-                        && CAND_BOT[i] >= sheetTop - touchTol) {
-                    nextTop = Math.max(winTop, CAND_TOP[i]);
-                }
-            }
-            if (nextTop == sheetTop) break;
-            sheetTop = nextTop;
-        }
-
-        return sheetTop;
+        return computeSheetTopPx(winTop, h, d, MobileSpeedCameras.isNavigating(),
+                nCand, CAND_TOP, CAND_BOT, CAND_VIS_W, CAND_H, minBaseW);
     }
 
     /**
@@ -2114,8 +2144,23 @@ final class MobileCameraOverlay {
         return false;
     }
 
-    private static boolean paintedDrawable(Drawable bg) {
+    static boolean paintedDrawable(Drawable bg) {
         return paintedDrawable(bg, 0);
+    }
+
+    static boolean isPaintedGradientProps(int alpha, int[] colors, boolean hasCsl, int cslDefaultColor) {
+        if (alpha < 140) return false;
+        if (colors != null && colors.length > 0) {
+            for (int i = 0; i < colors.length; i++) {
+                if ((colors[i] >>> 24) < 140) return false;
+            }
+            return true;
+        }
+        return hasCsl && (cslDefaultColor >>> 24) >= 140;
+    }
+
+    static boolean isPaintedFallbackProps(int alpha, int opacity) {
+        return alpha >= 220 && opacity == PixelFormat.OPAQUE;
     }
 
     private static boolean paintedDrawable(Drawable bg, int depth) {
@@ -2124,22 +2169,13 @@ final class MobileCameraOverlay {
             return (((ColorDrawable) bg).getColor() >>> 24) >= 140;
         }
         if (bg instanceof GradientDrawable) {
-            if (bg.getAlpha() < 140) return false;
             if (Build.VERSION.SDK_INT >= 24) {
                 GradientDrawable gd = (GradientDrawable) bg;
-                int[] colors = gd.getColors();
-                if (colors != null && colors.length > 0) {
-                    for (int i = 0; i < colors.length; i++) {
-                        if ((colors[i] >>> 24) < 140) return false;
-                    }
-                    return true;
-                }
                 ColorStateList csl = gd.getColor();
-                if (csl != null) {
-                    return (csl.getDefaultColor() >>> 24) >= 140;
-                }
+                return isPaintedGradientProps(bg.getAlpha(), gd.getColors(), csl != null,
+                        csl != null ? csl.getDefaultColor() : 0);
             }
-            return true;
+            return false;
         }
         if (bg instanceof RippleDrawable) {
             RippleDrawable r = (RippleDrawable) bg;
@@ -2166,7 +2202,49 @@ final class MobileCameraOverlay {
         if (cur != null && cur != bg) {
             return paintedDrawable(cur, depth + 1);
         }
-        return bg.getAlpha() >= 140 && bg.getOpacity() != PixelFormat.TRANSPARENT;
+        return isPaintedFallbackProps(bg.getAlpha(), bg.getOpacity());
+    }
+
+    private static boolean hasSolidOpaqueFillDrawable(Drawable bg, int depth) {
+        if (bg == null || depth > 6) return false;
+        if (bg instanceof ColorDrawable) {
+            return (((ColorDrawable) bg).getColor() >>> 24) >= 235;
+        }
+        if (bg instanceof GradientDrawable) {
+            if (bg.getAlpha() < 235) return false;
+            if (Build.VERSION.SDK_INT >= 24) {
+                GradientDrawable gd = (GradientDrawable) bg;
+                int[] colors = gd.getColors();
+                if (colors != null && colors.length > 0) {
+                    for (int i = 0; i < colors.length; i++) {
+                        if ((colors[i] >>> 24) < 235) return false;
+                    }
+                    return true;
+                }
+                ColorStateList csl = gd.getColor();
+                if (csl != null) {
+                    return (csl.getDefaultColor() >>> 24) >= 235;
+                }
+            }
+            return false;
+        }
+        if (bg instanceof LayerDrawable) {
+            LayerDrawable ld = (LayerDrawable) bg;
+            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
+                Drawable layer = ld.getDrawable(i);
+                if (layer != null && hasSolidOpaqueFillDrawable(layer, depth + 1)) return true;
+            }
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && bg instanceof DrawableWrapper) {
+            Drawable inner = ((DrawableWrapper) bg).getDrawable();
+            if (inner != null && inner != bg) return hasSolidOpaqueFillDrawable(inner, depth + 1);
+        }
+        Drawable cur = bg.getCurrent();
+        if (cur != null && cur != bg) {
+            return hasSolidOpaqueFillDrawable(cur, depth + 1);
+        }
+        return false;
     }
 
     private static boolean isScrimDrawable(Drawable bg, int depth) {
@@ -2604,25 +2682,53 @@ final class MobileCameraOverlay {
         @Override public void run() { clearNavAlertOnMain(); }
     }
 
+    static boolean shouldTickerForceEndNav(
+            boolean hasActiveDecor, long navCamAtUptimeMs, long nowUptimeMs,
+            long navSessionStartElapsedMs, long nowElapsedMs,
+            boolean hasNavUiSignals, boolean hasNavShared) {
+        long staleMs = navCamAtUptimeMs <= 0L ? Long.MAX_VALUE : Math.max(0L, nowUptimeMs - navCamAtUptimeMs);
+        long sessionAgeMs = navSessionStartElapsedMs > 0L
+                ? Math.max(0L, nowElapsedMs - navSessionStartElapsedMs)
+                : Long.MAX_VALUE;
+        if (!hasActiveDecor) {
+            long effectiveBgStaleMs = navCamAtUptimeMs <= 0L ? sessionAgeMs : staleMs;
+            return effectiveBgStaleMs > 120_000L && !hasNavShared;
+        }
+        if (hasNavUiSignals) {
+            return false;
+        }
+        if (navCamAtUptimeMs <= 0L) {
+            return !hasNavShared && sessionAgeMs > 20_000L;
+        }
+        if (staleMs <= 20_000L) {
+            return false;
+        }
+        return !hasNavShared || staleMs > 45_000L;
+    }
+
     private static final class UiTicker implements Runnable {
         @Override public void run() {
             boolean inMinMode = PowerSaving.isMinModeActive();
-            // Resilient watchdog: never terminate active navigation during MinMode, pauses, recentering, or route overview
-            // as long as Maps' nav camera controller or nav UI container is still alive.
+            // Resilient watchdog: never terminate active navigation when zoom buttons / speedometer / nav_container
+            // are absent by default, or during overview/free-pan/red-light pauses where navCam stops briefly.
             boolean anyNavFlag = MobileSpeedCameras.isNavigating()
                     || (Shapes.speedCamerasPatched() && SpeedCameras.navigatingNow());
             if (anyNavFlag && !inMinMode) {
-                long staleMs = Shapes.navCamAt == 0L ? Long.MAX_VALUE : (SystemClock.uptimeMillis() - Shapes.navCamAt);
                 ViewGroup activeDecor = Shapes.pickDecor(Shapes.rootViews());
-                boolean fgMainMapWithoutNavUi = activeDecor != null
-                        && staleMs > 3_500L
-                        && Shapes.findNavContainer(activeDecor) == null
-                        && Shapes.findSpeedBadge(activeDecor) == null
-                        && Shapes.navTiles == null;
-                boolean bgDetachedLongTime = activeDecor == null
-                        && staleMs > 120_000L
-                        && Shapes.navShared() == null;
-                if (fgMainMapWithoutNavUi || bgDetachedLongTime) {
+                boolean hasNavUiSignals = activeDecor != null
+                        && (Shapes.navTiles != null
+                            || Shapes.findNavContainer(activeDecor) != null
+                            || Shapes.findSpeedBadge(activeDecor) != null
+                            || Shapes.findNavStack(activeDecor) != null);
+                boolean forceEnd = shouldTickerForceEndNav(
+                        activeDecor != null,
+                        Shapes.navCamAt,
+                        SystemClock.uptimeMillis(),
+                        Steer.navSessionStartElapsed,
+                        SystemClock.elapsedRealtime(),
+                        hasNavUiSignals,
+                        Shapes.navShared() != null);
+                if (forceEnd) {
                     Shapes.navEnded();
                 } else if (MobileSpeedCameras.isNavigating()
                         && activeDecor != null
@@ -3535,7 +3641,11 @@ final class MobileCameraOverlay {
         }
 
         void wakeFromCameraActivity() {
-            if (!isModeActive() || cachedMarkers.isEmpty()) return;
+            if (!isModeActive()) return;
+            if (cachedMarkers.isEmpty()) {
+                syncFrames();
+                return;
+            }
             if (PowerSaving.isMinModeActive()) {
                 // In 1 Hz MinMode, never spin up 60 Hz Choreographer
                 scheduleMinModeTick();
