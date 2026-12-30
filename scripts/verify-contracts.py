@@ -475,6 +475,12 @@ def verify_kotlin_patch_contracts(modules):
         check("androidx.car.app.CarAppService" in car_src and "default = true" in car_src,
               "CarAppServicePatch.kt must enable Android Auto Car App Library service by default")
 
+    hide_ai_asks = modules.get("HideAi", {}).get("methods", {}).get("askMaps", [])
+    check(
+        any(sig[0] and sig[1] and sig[2] == "boolean" and sig[3] == ["boolean"] for sig in hide_ai_asks),
+        "HideAi.java missing public static boolean askMaps(boolean) required by upstream HideAiPatch",
+    )
+
 
 def verify_cross_module_java_references(modules):
     for cls_name, info in modules.items():

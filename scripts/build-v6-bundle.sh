@@ -364,6 +364,218 @@ print("Updated", bundle_json_path)
 PY
 
 echo "[verify] Listing patches loaded by Morphe CLI..."
-java -Xmx384m -jar "$TC_DIR/morphe-cli-all.jar" list-patches --patches="$DST_MPP" --with-packages || true
+java -Xmx384m -jar "$TC_DIR/morphe-cli-all.jar" list-patches --patches="$DST_MPP" --with-packages
+
+echo "[verify] Checking assembled classes.dex <-> extensions/extension.mpe contract..."
+cat > "$B6_DIR/VerifyBundleDexRefs.java" <<'JAVA'
+import com.android.tools.smali.dexlib2.Opcodes;
+import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile;
+import com.android.tools.smali.dexlib2.iface.*;
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction;
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction;
+import com.android.tools.smali.dexlib2.iface.reference.*;
+import java.io.*;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.util.*;
+import java.util.regex.*;
+import java.util.zip.*;
+
+public final class VerifyBundleDexRefs {
+    private static final Set<String> DYNAMIC_SYNTHESIZED = Set.of(
+        "Lorg/ungoogled/car/CarDisplayPreference;->createRow(Z)Ljava/lang/Object;",
+        "Lorg/ungoogled/car/CarDisplayPreference;->createAlertPositionRow()Ljava/lang/Object;"
+    );
+
+    static String sig(Method m) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(m.getName()).append('(');
+        for (CharSequence p : m.getParameterTypes()) sb.append(p);
+        sb.append(')').append(m.getReturnType());
+        return sb.toString();
+    }
+
+    static String sig(MethodReference m) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(m.getName()).append('(');
+        for (CharSequence p : m.getParameterTypes()) sb.append(p);
+        sb.append(')').append(m.getReturnType());
+        return sb.toString();
+    }
+
+    static String desc(Class<?> c) {
+        if (c == void.class) return "V";
+        if (c == boolean.class) return "Z";
+        if (c == byte.class) return "B";
+        if (c == short.class) return "S";
+        if (c == char.class) return "C";
+        if (c == int.class) return "I";
+        if (c == long.class) return "J";
+        if (c == float.class) return "F";
+        if (c == double.class) return "D";
+        if (c.isArray()) return "[" + desc(c.getComponentType());
+        return "L" + c.getName().replace('.', '/') + ";";
+    }
+
+    static String javaSig(java.lang.reflect.Method m) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(m.getName()).append('(');
+        for (Class<?> p : m.getParameterTypes()) sb.append(desc(p));
+        sb.append(')').append(desc(m.getReturnType()));
+        return sb.toString();
+    }
+
+    static boolean resolveExtMethod(Map<String, ClassDef> extMap, ClassLoader androidCl, String startType, String mSig) {
+        Deque<String> q = new ArrayDeque<>();
+        Set<String> seen = new HashSet<>();
+        q.add(startType);
+        while (!q.isEmpty()) {
+            String t = q.poll();
+            if (t == null || !seen.add(t)) continue;
+            ClassDef cd = extMap.get(t);
+            if (cd != null) {
+                for (Method m : cd.getMethods()) {
+                    if (sig(m).equals(mSig)) return true;
+                }
+                if (cd.getSuperclass() != null) q.add(cd.getSuperclass());
+                q.addAll(cd.getInterfaces());
+            } else if (t.startsWith("L") && t.endsWith(";")) {
+                String binName = t.substring(1, t.length() - 1).replace('/', '.');
+                try {
+                    Class<?> jc = Class.forName(binName, false, androidCl);
+                    for (Class<?> k = jc; k != null; k = k.getSuperclass()) {
+                        for (java.lang.reflect.Method jm : k.getDeclaredMethods()) {
+                            if (javaSig(jm).equals(mSig)) return true;
+                        }
+                        for (Class<?> iface : k.getInterfaces()) {
+                            q.add(desc(iface));
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return false;
+    }
+
+    static boolean resolveExtField(Map<String, ClassDef> extMap, ClassLoader androidCl, String startType, String fName, String fType) {
+        Deque<String> q = new ArrayDeque<>();
+        Set<String> seen = new HashSet<>();
+        q.add(startType);
+        while (!q.isEmpty()) {
+            String t = q.poll();
+            if (t == null || !seen.add(t)) continue;
+            ClassDef cd = extMap.get(t);
+            if (cd != null) {
+                for (Field f : cd.getFields()) {
+                    if (f.getName().equals(fName) && f.getType().equals(fType)) return true;
+                }
+                if (cd.getSuperclass() != null) q.add(cd.getSuperclass());
+                q.addAll(cd.getInterfaces());
+            } else if (t.startsWith("L") && t.endsWith(";")) {
+                String binName = t.substring(1, t.length() - 1).replace('/', '.');
+                try {
+                    Class<?> jc = Class.forName(binName, false, androidCl);
+                    for (Class<?> k = jc; k != null; k = k.getSuperclass()) {
+                        for (java.lang.reflect.Field jf : k.getDeclaredFields()) {
+                            if (jf.getName().equals(fName) && desc(jf.getType()).equals(fType)) return true;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return false;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Opcodes op = Opcodes.forApi(35);
+        byte[] patchBytes;
+        byte[] extBytes;
+        try (ZipFile z = new ZipFile(args[0])) {
+            patchBytes = z.getInputStream(z.getEntry("classes.dex")).readAllBytes();
+            extBytes = z.getInputStream(z.getEntry("extensions/extension.mpe")).readAllBytes();
+        }
+        URLClassLoader androidCl = new URLClassLoader(new URL[] { new File(args[1]).toURI().toURL() }, ClassLoader.getPlatformClassLoader());
+        DexBackedDexFile patchDex = DexBackedDexFile.fromInputStream(op, new ByteArrayInputStream(patchBytes));
+        DexBackedDexFile extDex = DexBackedDexFile.fromInputStream(op, new ByteArrayInputStream(extBytes));
+
+        Map<String, ClassDef> extMap = new HashMap<>();
+        for (ClassDef c : extDex.getClasses()) extMap.put(c.getType(), c);
+
+        Pattern pMethod = Pattern.compile("(Lorg/ungoogled/(?:ui|car)/[^;\\s]+;)->([^(\\s]+)(\\([^)\\s]*\\)[^\\s,\"]+)");
+        Pattern pField = Pattern.compile("(Lorg/ungoogled/(?:ui|car)/[^;\\s]+;)->([^:\\s(]+):([^\\s,\"]+)");
+        List<String> errors = new ArrayList<>();
+        int verifiedPatchRefs = 0;
+        int verifiedExtRefs = 0;
+
+        for (ClassDef c : patchDex.getClasses()) {
+            for (Method m : c.getMethods()) {
+                MethodImplementation impl = m.getImplementation();
+                if (impl == null) continue;
+                for (Instruction insn : impl.getInstructions()) {
+                    if (!(insn instanceof ReferenceInstruction)) continue;
+                    Reference ref = ((ReferenceInstruction) insn).getReference();
+                    if (ref instanceof StringReference) {
+                        String s = ((StringReference) ref).getString();
+                        Matcher mm = pMethod.matcher(s);
+                        while (mm.find()) {
+                            String full = mm.group(1) + "->" + mm.group(2) + mm.group(3);
+                            if (DYNAMIC_SYNTHESIZED.contains(full)) continue;
+                            verifiedPatchRefs++;
+                            if (!resolveExtMethod(extMap, androidCl, mm.group(1), mm.group(2) + mm.group(3))) {
+                                errors.add("Patch missing ext method: " + full + " (in " + c.getType() + "->" + m.getName() + ")");
+                            }
+                        }
+                        Matcher mf = pField.matcher(s);
+                        while (mf.find()) {
+                            verifiedPatchRefs++;
+                            if (!resolveExtField(extMap, androidCl, mf.group(1), mf.group(2), mf.group(3))) {
+                                errors.add("Patch missing ext field: " + mf.group(1) + "->" + mf.group(2) + ":" + mf.group(3)
+                                    + " (in " + c.getType() + "->" + m.getName() + ")");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (ClassDef c : extDex.getClasses()) {
+            for (Method m : c.getMethods()) {
+                MethodImplementation impl = m.getImplementation();
+                if (impl == null) continue;
+                for (Instruction insn : impl.getInstructions()) {
+                    if (!(insn instanceof ReferenceInstruction)) continue;
+                    Reference ref = ((ReferenceInstruction) insn).getReference();
+                    if (ref instanceof MethodReference) {
+                        MethodReference mr = (MethodReference) ref;
+                        if (mr.getDefiningClass().startsWith("Lorg/ungoogled/ui/") || mr.getDefiningClass().startsWith("Lorg/ungoogled/car/")) {
+                            verifiedExtRefs++;
+                            if (!resolveExtMethod(extMap, androidCl, mr.getDefiningClass(), sig(mr))) {
+                                errors.add("Ext missing internal method: " + mr + " (from " + c.getType() + "->" + m.getName() + ")");
+                            }
+                        }
+                    } else if (ref instanceof FieldReference) {
+                        FieldReference fr = (FieldReference) ref;
+                        if (fr.getDefiningClass().startsWith("Lorg/ungoogled/ui/") || fr.getDefiningClass().startsWith("Lorg/ungoogled/car/")) {
+                            verifiedExtRefs++;
+                            if (!resolveExtField(extMap, androidCl, fr.getDefiningClass(), fr.getName(), fr.getType())) {
+                                errors.add("Ext missing internal field: " + fr + " (from " + c.getType() + "->" + m.getName() + ")");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!errors.isEmpty()) {
+            for (String e : errors) System.err.println("BUNDLE VERIFY FAIL: " + e);
+            System.exit(1);
+        }
+        System.out.println("BUNDLE DEX VERIFY PASSED: patch_refs=" + verifiedPatchRefs + " ext_internal_refs=" + verifiedExtRefs);
+    }
+}
+JAVA
+mkdir -p "$B6_DIR/verify_cls"
+javac -J-Xmx256m --release 11 -cp "$TC_DIR/morphe-cli-all.jar" -d "$B6_DIR/verify_cls" "$B6_DIR/VerifyBundleDexRefs.java"
+java -Xmx512m -cp "$B6_DIR/verify_cls:$TC_DIR/morphe-cli-all.jar" VerifyBundleDexRefs "$DST_MPP" "$TC_DIR/android.jar"
 
 rm -rf "$B6_DIR" "$TC_DIR"

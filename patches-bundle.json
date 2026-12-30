@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-30T18:40:07",
+  "created_at": "2026-12-30T19:19:01",
   "description": "## [2.11.0-blitzer.1] (2026-12-30)\n\nUpgraded to Google Maps 26.44.06.1006895251 with native non-root Android Auto support, live Blitzer.de car-display alert cards, route-preview & turn-by-turn warnings, and Watcher Mode.",
-  "download_url": "https://github.com/v1rtu0s/morphe-googlemaps-blitzer/releases/download/v2.11.0-blitzer.1/patches-2.11.0-blitzer.1.mpp",
+  "download_url": "https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/patches-2.11.0-blitzer-v1.mpp",
   "signature_download_url": "",
   "version": "2.11.0-blitzer.1"
 }
