@@ -151,7 +151,9 @@ public final class CustomizationActivity extends Activity {
                 Shapes.hideExplorePatched(), I18n.tr("Explore sheet", "Entdecken-Ansicht"),
                 Shapes.hideTabsPatched(), I18n.tr("Bottom tabs", "Untere Tabs"),
                 Shapes.hideDirectoryPatched(), I18n.tr("Suggestions", "Vorschl\u00E4ge"),
-                Shapes.hideAiPatched(), I18n.tr("AI", "KI")));
+                Shapes.hideAiPatched(), I18n.tr("AI", "KI"),
+                Shapes.hideReviewsPatched(), I18n.tr("Reviews", "Bewertungen"),
+                Shapes.screenshotSharePatched(), I18n.tr("Screenshot sharing", "Screenshot-Teilen")));
         section(body, PAGE_MISC, names(
                 Shapes.navZoomPatched(), I18n.tr("Zoom controls in navigation", "Zoom-Tasten in der Navigation"),
                 Shapes.betterOfflinePatched(), I18n.tr("Better offline maps", "Bessere Offline-Karten"),
@@ -159,7 +161,13 @@ public final class CustomizationActivity extends Activity {
                 Shapes.mapRegionPatched(), I18n.tr("Map region", "Kartenregion"),
                 Shapes.proxyPatched(), "Proxy",
                 Shapes.playingMediaPatched(), I18n.tr("Follow playing media", "Laufenden Medien folgen"),
-                Shapes.anyMediaPatched(), I18n.tr("Media apps in navigation", "Medien-Apps in der Navigation")));
+                Shapes.anyMediaPatched(), I18n.tr("Media apps in navigation", "Medien-Apps in der Navigation"),
+                Shapes.navVoiceFocusPatched(), I18n.tr("Don't duck media for voice guidance", "Medien bei Sprachansagen nicht absenken"),
+                Shapes.mediaSwipePatched(), I18n.tr("Swipe to switch media app", "Wischen zum Wechseln der Medien-App"),
+                Shapes.whatsAppButtonPatched(), I18n.tr("WhatsApp button", "WhatsApp-Schaltfl\u00E4che"),
+                Shapes.localityPatched(), I18n.tr("Current locality", "Aktueller Ort"),
+                Shapes.homeChipPatched(), I18n.tr("Home chip", "Zuhause-Chip"),
+                Shapes.youTabOpensSavedPatched(), I18n.tr("You tab opens Local saved", "Du-Tab \u00F6ffnet Lokal gespeichert")));
         LinearLayout langRow = rowBase(I18n.tr("Language", "Sprache"), I18n.languageSummary(this));
         langRow.setOnClickListener(v -> choose(
                 I18n.tr("Language", "Sprache"),
@@ -248,6 +256,17 @@ public final class CustomizationActivity extends Activity {
                 // the window's rate is set when Maps starts
                 restartSoon(b);
             });
+            Switch navHz = new Switch(this);
+            navHz.setChecked(Shapes.highRefreshNavEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("60 Hz while navigating", "60 Hz w\u00E4hrend der Navigation"),
+                    I18n.tr("A lower-battery middle ground than power saving mode",
+                            "Akkuschonender Mittelweg gegen\u00FCber dem Energiesparmodus"),
+                    navHz));
+            navHz.setOnCheckedChangeListener((CompoundButton b, boolean on) -> {
+                Shapes.setHighRefreshNavEnabled(this, on);
+                restartSoon(b);
+            });
         }
     }
 
@@ -293,6 +312,16 @@ public final class CustomizationActivity extends Activity {
                 Shapes.setHideTabsEnabled(this, on);
                 restartSoon(b);
             });
+            Switch contribute = new Switch(this);
+            contribute.setChecked(Shapes.hideContributeEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Hide Contribute tab", "Beitragen-Tab ausblenden"),
+                    I18n.tr("Keeps Explore and You", "Beh\u00E4lt Entdecken und Du"),
+                    contribute));
+            contribute.setOnCheckedChangeListener((CompoundButton b, boolean on) -> {
+                Shapes.setHideContributeEnabled(this, on);
+                restartSoon(b);
+            });
         }
 
         if (Shapes.hideDirectoryPatched()) {
@@ -317,6 +346,29 @@ public final class CustomizationActivity extends Activity {
                     ai));
             // read each time a place sheet opens, so no restart
             ai.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setHideAiEnabled(this, on));
+        }
+
+        if (Shapes.hideReviewsPatched()) {
+            Switch reviews = new Switch(this);
+            reviews.setChecked(Shapes.hideReviewsEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Hide reviews", "Bewertungen ausblenden"),
+                    I18n.tr("Removes the Reviews tab and review quotes from place sheets",
+                            "Entfernt den Bewertungen-Tab und Rezensionszitate aus Ortskarten"),
+                    reviews));
+            // read each time a place sheet opens, so no restart
+            reviews.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setHideReviewsEnabled(this, on));
+        }
+
+        if (Shapes.screenshotSharePatched()) {
+            Switch shots = new Switch(this);
+            shots.setChecked(Shapes.hideScreenshotShareEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Hide screenshot sharing", "Screenshot-Teilen ausblenden"),
+                    I18n.tr("Maps no longer reacts to screenshots", "Maps reagiert nicht mehr auf Screenshots"),
+                    shots));
+            // read when a Maps screen starts, so no restart
+            shots.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setHideScreenshotShareEnabled(this, on));
         }
     }
 
@@ -446,6 +498,72 @@ public final class CustomizationActivity extends Activity {
             });
             body.addView(appsRow);
         }
+
+        if (Shapes.navVoiceFocusPatched()) {
+            Switch noDuck = new Switch(this);
+            noDuck.setChecked(Shapes.navVoiceNoDuckEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Don't duck media for voice guidance", "Medien bei Sprachansagen nicht absenken"),
+                    I18n.tr("Music keeps its volume while Maps speaks; off is Maps' own behavior",
+                            "Musik beh\u00E4lt ihre Lautst\u00E4rke w\u00E4hrend der Sprachansagen; Aus ist das Standardverhalten"),
+                    noDuck));
+            noDuck.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setNavVoiceNoDuckEnabled(this, on));
+        }
+
+        if (Shapes.mediaSwipePatched()) {
+            Switch swipe = new Switch(this);
+            swipe.setChecked(Shapes.mediaSwipeEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Swipe to switch media app", "Wischen zum Wechseln der Medien-App"),
+                    I18n.tr("Swipe left/right on the media controls to switch apps",
+                            "Auf den Mediensteuerungen nach links/rechts wischen, um die App zu wechseln"),
+                    swipe));
+            swipe.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setMediaSwipeEnabled(this, on));
+        }
+
+        if (Shapes.whatsAppButtonPatched()) {
+            Switch whatsapp = new Switch(this);
+            whatsapp.setChecked(Shapes.whatsAppButtonEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("WhatsApp button", "WhatsApp-Schaltfl\u00E4che"),
+                    I18n.tr("Call button on a business's place sheet gets a WhatsApp sibling, shown only if it is installed",
+                            "F\u00FCgt neben Anrufen eine WhatsApp-Schaltfl\u00E4che ein, sofern WhatsApp installiert ist"),
+                    whatsapp));
+            whatsapp.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setWhatsAppButtonEnabled(this, on));
+        }
+
+        if (Shapes.localityPatched()) {
+            Switch locality = new Switch(this);
+            locality.setChecked(Locality.enabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Current locality", "Aktueller Ort"),
+                    I18n.tr("City, county & state near the speedometer while navigating, from GPS",
+                            "Zeigt Ort, Kreis & Bundesland per GPS nahe dem Tacho w\u00E4hrend der Navigation"),
+                    locality));
+            locality.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Locality.setEnabled(this, on));
+        }
+
+        if (Shapes.homeChipPatched()) {
+            Switch homeChip = new Switch(this);
+            homeChip.setChecked(Shapes.homeChipEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Home chip", "Zuhause-Chip"),
+                    I18n.tr("\"Home\" / \"Work\" under the search bar, for Local saved's Home and Work",
+                            "\"Zuhause\" / \"Arbeit\" unter der Suchleiste f\u00FCr Lokal gespeichert"),
+                    homeChip));
+            homeChip.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setHomeChipEnabled(this, on));
+        }
+
+        if (Shapes.youTabOpensSavedPatched()) {
+            Switch youTab = new Switch(this);
+            youTab.setChecked(Shapes.youTabOpensSavedEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("You tab opens Local saved", "Du-Tab \u00F6ffnet Lokal gespeichert"),
+                    I18n.tr("Signed out, the You tab only asks to sign in",
+                            "Abgemeldet fragt der Du-Tab sonst nur nach der Anmeldung"),
+                    youTab));
+            youTab.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setYouTabOpensSavedEnabled(this, on));
+        }
     }
 
     private String mediaAppsSummary() {
@@ -459,6 +577,17 @@ public final class CustomizationActivity extends Activity {
 
     /** Speed traps, speeding alerts, OSM cameras & Waze bridge — grouped cleanly with Material 3 headers. */
     private void buildWazePage(LinearLayout body) {
+        if (Shapes.driveWithWazePatched()) {
+            Switch drive = new Switch(this);
+            drive.setChecked(Shapes.driveWithWazeEnabled(this));
+            body.addView(toggleRow(
+                    I18n.tr("Drive with Waze", "Mit Waze fahren"),
+                    I18n.tr("A Drive with Waze action next to Directions on a place sheet, shown only when Waze is installed",
+                            "Schaltfl\u00E4che \"Mit Waze fahren\" neben \"Route\", sofern Waze installiert ist"),
+                    drive));
+            drive.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Shapes.setDriveWithWazeEnabled(this, on));
+        }
+
         if (Shapes.mobileSpeedCamerasPatched()) {
             sectionHeader(body, I18n.tr("Live speed traps", "Live-Blitzer"), false);
 
@@ -1111,6 +1240,18 @@ public final class CustomizationActivity extends Activity {
                     restartSoon(v);
                 }));
         body.addView(themeRow);
+
+        Switch traffic = new Switch(this);
+        traffic.setChecked(PowerSaving.keepTraffic(this));
+        body.addView(toggleRow(
+                I18n.tr("Keep traffic", "Verkehr beibehalten"),
+                I18n.tr("The power saving screen's map stays normal, with live traffic and place names, instead of turning black",
+                        "Die Karte im Energiesparbildschirm bleibt normal mit Live-Verkehr und Ortsnamen statt schwarz"),
+                traffic));
+        traffic.setOnCheckedChangeListener((CompoundButton b, boolean on) -> {
+            PowerSaving.setKeepTraffic(this, on);
+            restartSoon(b);
+        });
     }
 
     private static String themeSummary(int mode) {

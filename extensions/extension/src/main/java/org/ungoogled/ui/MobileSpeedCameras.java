@@ -551,6 +551,37 @@ public final class MobileSpeedCameras {
         }
     }
 
+    static final class CarAlertSnapshot {
+        final int kind;
+        final String vmax;
+        final double distM;
+        final double railScaleM;
+        final boolean approaching;
+        final boolean onRoute;
+        final boolean passed;
+        final float speedMs;
+        final String title;
+        final String street;
+
+        CarAlertSnapshot(int kind, String vmax, double distM, double railScaleM,
+                         boolean approaching, boolean onRoute, boolean passed,
+                         float speedMs, String title, String street) {
+            this.kind = kind;
+            this.vmax = vmax;
+            this.distM = distM;
+            this.railScaleM = railScaleM;
+            this.approaching = approaching;
+            this.onRoute = onRoute;
+            this.passed = passed;
+            this.speedMs = speedMs;
+            this.title = title;
+            this.street = street;
+        }
+    }
+
+    private static volatile long carProjectionSeenElapsed = 0L;
+    private static volatile boolean carGuidanceActive = false;
+
     // Place Sheet ($placeType / PlacemarkPlaceSummaryViewModel / PlaceSheetHeader) resolution state
     private static volatile WeakReference<Object> lastPlaceObjRef = new WeakReference<>(null);
     private static volatile MobileCamera lastPlaceCam = null;
@@ -734,8 +765,7 @@ public final class MobileSpeedCameras {
                 for (Method m : placeCls.getDeclaredMethods()) {
                     if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) || m.getParameterTypes().length != 0) continue;
                     Class<?> rtCls = m.getReturnType();
-                    String rt = rtCls.getName();
-                    if ("bjaw".equals(rt) || "bjbd".equals(rt) || MapsCameraBridge.hasLatLngDoubleFields(rtCls)) {
+                    if (MapsCameraBridge.isLatLngOrPointType(rtCls)) {
                         m.setAccessible(true);
                         placePosGetter = m;
                         break;
@@ -1902,6 +1932,7 @@ public final class MobileSpeedCameras {
         MobileWatcherService.cancelAaAlert(Shapes.appContext());
         invalidateMemoizedLists();
         MobileCameraOverlay.onSettingsOrStateChanged();
+        BlitzerCarOverlay.requestRedraw();
     }
 
     static boolean isWatcherSleeping() {
@@ -2031,8 +2062,67 @@ public final class MobileSpeedCameras {
         return false;
     }
 
+    static boolean isCarProjectionLive() {
+        long seen = carProjectionSeenElapsed;
+        return seen > 0L && (SystemClock.elapsedRealtime() - seen) < 15_000L;
+    }
+
+    static void onCarProjectionActive(boolean active) {
+        long now = SystemClock.elapsedRealtime();
+        boolean wasLive = isCarProjectionLive();
+        carProjectionSeenElapsed = active ? now : 0L;
+        if (active && ON && (!wasLive || !listening)) {
+            listenFromExternal();
+        }
+    }
+
+    static void touchCarProjectionHeartbeat() {
+        carProjectionSeenElapsed = SystemClock.elapsedRealtime();
+        if (ON && !listening) {
+            listenFromExternal();
+        }
+    }
+
+    static void onCarGuidanceActive(boolean active) {
+        boolean wasCar = carGuidanceActive;
+        carGuidanceActive = active;
+        if (active) {
+            touchCarProjectionHeartbeat();
+            if (ON && !navigating) {
+                navigating(true);
+            } else if (ON && !listening) {
+                listenFromExternal();
+            }
+        } else if (wasCar && navigating && resumed <= 0 && !hasShownWindow()) {
+            navigating(false);
+        }
+    }
+
+    static CarAlertSnapshot getCarAlertSnapshot() {
+        if (!ON || !AA_ALERTS) return null;
+        MobileCamera cam = activeWarnCam;
+        if (cam != null) {
+            boolean passed = activeWarnPassedAtElapsed > 0L;
+            double distM = passed ? 0.0 : getSmoothedNavAlertDistM();
+            return new CarAlertSnapshot(
+                    cam.kind, cam.vmax, distM, activeWarnRailScaleM,
+                    activeWarnApproaching, activeWarnOnRouteLock, passed,
+                    currentSpeedMs, shortKindWord(cam.kind), cam.street);
+        }
+        MobileCamera wake = activeWatcherWakeCam();
+        if (wake != null) {
+            double distM = Math.max(0.0, activeWatcherWakeDistM());
+            double scale = Math.max(300.0, activeWatcherLookaheadM());
+            return new CarAlertSnapshot(
+                    wake.kind, wake.vmax, distM, scale,
+                    true, false, false,
+                    currentSpeedMs, shortKindWord(wake.kind), wake.street);
+        }
+        return null;
+    }
+
     static boolean isAppForeground() {
-        return resumed > 0 || navigating || hasShownWindow() || PowerSaving.isMinModeActive();
+        return resumed > 0 || navigating || hasShownWindow() || PowerSaving.isMinModeActive() || isCarProjectionLive();
     }
 
     static void refresh(Context c) {
@@ -3807,6 +3897,7 @@ public final class MobileSpeedCameras {
             MobileCameraOverlay.triggerRedFlash();
         }
         MobileCameraOverlay.showOrUpdateNavAlert(bestCam, bestAlertDistM, bestOnRoute, false);
+        BlitzerCarOverlay.requestRedraw();
     }
 
     static boolean isExactStationaryCamera(MobileCamera cam) {
@@ -3937,6 +4028,7 @@ public final class MobileSpeedCameras {
             activeWarnApproaching = false;
             activeWarnPassedAtElapsed = now;
             MobileCameraOverlay.showOrUpdateNavAlert(cam, 0.0, onRoute, true);
+            BlitzerCarOverlay.requestRedraw();
             return;
         }
 
@@ -3974,6 +4066,7 @@ public final class MobileSpeedCameras {
         activeWarnLastDistElapsed = now;
         activeWarnApproaching = approaching;
         MobileCameraOverlay.showOrUpdateNavAlert(cam, displayDist, onRoute, false);
+        BlitzerCarOverlay.requestRedraw();
     }
 
     static void resetActiveNavAlert() {
@@ -3995,6 +4088,7 @@ public final class MobileSpeedCameras {
         lastReturnedSmoothedDistM = 0.0;
         setActiveNavAlertCamId("");
         MobileCameraOverlay.clearNavAlert();
+        BlitzerCarOverlay.requestRedraw();
     }
 
     static double getSmoothedNavAlertDistM() {
@@ -4823,6 +4917,9 @@ public final class MobileSpeedCameras {
                 }
             }
         }
+        if (isCarProjectionLive() && (activeWarnCam != null || hasFreshWatcherWake())) {
+            BlitzerCarOverlay.requestRedraw();
+        }
     }
 
     private static volatile PowerManager cachedPowerManager;
@@ -5035,6 +5132,7 @@ public final class MobileSpeedCameras {
             MobileWatcherService.wakeAndShowMaps(c, bestCam);
         }
         MobileCameraOverlay.onWatcherWakeTriggered();
+        BlitzerCarOverlay.requestRedraw();
     }
 
     // ---- status & formatting -----------------------------------------------------------

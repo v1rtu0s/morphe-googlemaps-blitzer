@@ -4,13 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-BUNDLE_VERSION="${BUNDLE_VERSION:-2.9.9-blitzer.7}"
-BUNDLE_FILENAME="${BUNDLE_FILENAME:-patches-2.9.9-blitzer-v7.mpp}"
+BUNDLE_VERSION="${BUNDLE_VERSION:-2.11.0-blitzer.1}"
+BUNDLE_FILENAME="${BUNDLE_FILENAME:-patches-2.11.0-blitzer-v1.mpp}"
 BUNDLE_DOWNLOAD_URL="${BUNDLE_DOWNLOAD_URL:-https://raw.githubusercontent.com/v1rtu0s/morphe-googlemaps-blitzer/main/bundles/${BUNDLE_FILENAME}}"
 FORCE_REBUILD="${FORCE_REBUILD:-0}"
 
 DST_MPP="$ROOT_DIR/bundles/${BUNDLE_FILENAME}"
-rm -f "$ROOT_DIR/bundles/patches-2.9.9-blitzer-v6.mpp"
+rm -f "$ROOT_DIR/bundles/patches-2.9.9-blitzer-v"*.mpp
 if [[ "$FORCE_REBUILD" != "1" ]] && [[ -f "$DST_MPP" ]] && [[ "$(stat -c%s "$DST_MPP" 2>/dev/null || echo 0)" -gt 200000 ]]; then
   echo "Bundle already exists: $DST_MPP"
   exit 0
@@ -19,13 +19,14 @@ fi
 echo "[0/5] Running static contract & invariant checks..."
 python3 "$ROOT_DIR/scripts/verify-contracts.py"
 
-TC_DIR="/tmp/tc-v7"
-B6_DIR="/tmp/b7-work"
+TC_DIR="/tmp/tc-v11"
+B6_DIR="/tmp/b11-work"
 rm -rf "$TC_DIR" "$B6_DIR"
-mkdir -p "$TC_DIR/jdk21" "$B6_DIR/stub_classes" "$B6_DIR/ext_classes" "$B6_DIR/ext_dex" "$B6_DIR/mpp_classes" "$B6_DIR/kt_out" "$B6_DIR/root_dex" "$ROOT_DIR/bundles"
+mkdir -p "$TC_DIR/jdk21" "$B6_DIR/stub_classes" "$B6_DIR/ext_classes" "$B6_DIR/sa_ext" "$B6_DIR/sa_non_ui" "$B6_DIR/ext_dex" "$B6_DIR/mpp_classes" "$B6_DIR/kt_out" "$B6_DIR/root_dex" "$ROOT_DIR/bundles"
 
-echo "[1/5] Downloading base v2.9.9.mpp & lean toolchain..."
-curl -fsSL "https://github.com/bearinmindcat/morphe-patches/releases/download/v2.9.9/patches-2.9.9.mpp" -o "$TC_DIR/base.mpp"
+echo "[1/5] Downloading base v2.11.0 + ShindouAris AA v1.22.0 & lean toolchain..."
+curl -fsSL "https://github.com/bearinmindcat/morphe-patches/releases/download/v2.11.0/patches-2.11.0.mpp" -o "$TC_DIR/base.mpp"
+curl -fsSL "https://github.com/ShindouAris/morphe-patches/releases/download/v1.22.0/patches-1.22.0.mpp" -o "$TC_DIR/sa.mpp"
 
 detect_jdk() {
   local cand
@@ -103,7 +104,7 @@ with zipfile.ZipFile('$TC_DIR/kc.zip') as z:
             open('$TC_DIR/' + n, 'wb').write(z.read(n))
 " && rm -f "$TC_DIR/kc.zip"
 
-echo "[2/5] Compiling & dexing extensions/extension.mpe (raw DEX, --min-api 29)..."
+echo "[2/5] Compiling extension, running JVM tests & merging AA Car App Library into extension.mpe..."
 javac -J-Xmx384m --release 11 -classpath "$TC_DIR/android_compile.jar" \
   -d "$B6_DIR/stub_classes" \
   extensions/extension/stub/src/main/java/org/chromium/net/*.java
@@ -122,18 +123,64 @@ EXT_CLASSES="$B6_DIR/ext_classes" \
 TEST_WORK_DIR="$B6_DIR/java_test_work" \
   bash "$ROOT_DIR/scripts/run-java-tests.sh"
 
+# Extract SA's extensions/extension.mpe (androidx.car.app, org.ungoogled.car, waze/xadas AIDL, etc.)
+# and strip old Lorg/ungoogled/ui/* before merging with our newly compiled org.ungoogled.ui.* classes.
+python3 -c "
+import zipfile
+with zipfile.ZipFile('$TC_DIR/sa.mpp') as z:
+    open('$B6_DIR/sa_ext/extension.mpe', 'wb').write(z.read('extensions/extension.mpe'))
+"
+
+cat > "$B6_DIR/StripUiDex.java" <<'JAVA'
+import com.android.tools.smali.dexlib2.Opcodes;
+import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile;
+import com.android.tools.smali.dexlib2.iface.ClassDef;
+import com.android.tools.smali.dexlib2.writer.io.FileDataStore;
+import com.android.tools.smali.dexlib2.writer.pool.DexPool;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public final class StripUiDex {
+    public static void main(String[] args) throws Exception {
+        byte[] bytes = Files.readAllBytes(Path.of(args[0]));
+        Opcodes opcodes = Opcodes.forApi(29);
+        DexBackedDexFile dex = DexBackedDexFile.fromInputStream(opcodes, new ByteArrayInputStream(bytes));
+        DexPool pool = new DexPool(opcodes);
+        int kept = 0;
+        int skipped = 0;
+        for (ClassDef c : dex.getClasses()) {
+            if (c.getType().startsWith("Lorg/ungoogled/ui/")) {
+                skipped++;
+            } else {
+                pool.internClass(c);
+                kept++;
+            }
+        }
+        pool.writeTo(new FileDataStore(new File(args[1])));
+        System.out.println("Filtered SA extension.mpe: kept=" + kept + " stripped_ui=" + skipped);
+    }
+}
+JAVA
+
+javac -J-Xmx256m --release 11 -cp "$TC_DIR/morphe-cli-all.jar" -d "$B6_DIR/sa_non_ui" "$B6_DIR/StripUiDex.java"
+java -Xmx512m -cp "$B6_DIR/sa_non_ui:$TC_DIR/morphe-cli-all.jar" StripUiDex \
+  "$B6_DIR/sa_ext/extension.mpe" "$B6_DIR/sa_non_ui/classes.dex"
+
 find "$B6_DIR/ext_classes" -name "*.class" | sort > "$B6_DIR/ext_class_list.txt"
-java -Xmx512m -cp "$TC_DIR/d8.jar" com.android.tools.r8.D8 \
+java -Xmx768m -cp "$TC_DIR/d8.jar" com.android.tools.r8.D8 \
   --release \
   --min-api 29 \
   --lib "$TC_DIR/android.jar" \
   --classpath "$B6_DIR/stub_cp.jar" \
   --output "$B6_DIR/ext_dex" \
-  @"$B6_DIR/ext_class_list.txt"
+  @"$B6_DIR/ext_class_list.txt" \
+  "$B6_DIR/sa_non_ui/classes.dex"
 
-rm -rf "$B6_DIR/ext_classes" "$B6_DIR/stub_classes" "$B6_DIR/stub_cp.jar"
+rm -rf "$B6_DIR/ext_classes" "$B6_DIR/stub_classes" "$B6_DIR/stub_cp.jar" "$B6_DIR/sa_ext" "$B6_DIR/sa_non_ui" "$B6_DIR/StripUiDex.java"
 
-echo "[3/5] Extracting Google Maps patches only & compiling MobileSpeedCamerasPatch.kt..."
+echo "[3/5] Extracting Google Maps patches & compiling Blitzer + AA patches..."
 python3 - <<PY
 import zipfile, os
 
@@ -154,6 +201,8 @@ def keep_class(fn: str) -> bool:
         or 'SpeedCamerasPatch' in fn
         or 'SharedCameraCallerFingerprint' in fn
         or fn.startswith('org/ungoogled/patches/maps/search/ads/')
+        or fn.startswith('org/ungoogled/patches/maps/car/')
+        or fn.startswith('org/ungoogled/patches/maps/ui/turnpreview/')
     ):
         return False
     if fn.startswith('org/ungoogled/patches/maps/'):
@@ -178,7 +227,7 @@ PY
 
 jar -J-Xmx256m --create --file "$B6_DIR/upstream_patches.jar" -C "$B6_DIR/mpp_classes" .
 
-java -Xmx512m \
+java -Xmx640m \
   -cp "$TC_DIR/kotlinc/lib/kotlin-preloader.jar" \
   org.jetbrains.kotlin.preloading.Preloader \
   -cp "$TC_DIR/kotlinc/lib/kotlin-compiler.jar" \
@@ -193,6 +242,11 @@ java -Xmx512m \
   patches/src/main/kotlin/org/ungoogled/patches/maps/ui/speed/MobileSpeedCamerasPatch.kt \
   patches/src/main/kotlin/org/ungoogled/patches/maps/search/ads/Fingerprints.kt \
   patches/src/main/kotlin/org/ungoogled/patches/maps/search/ads/HideAdsPatch.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/ui/turnpreview/NavigationGuidanceHook.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/car/CarIconCompatHooks.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/car/OverspeedBorderHooks.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/car/CarVehicleHooks.kt \
+  patches/src/main/kotlin/org/ungoogled/patches/maps/car/CarAppServicePatch.kt \
   -d "$B6_DIR/kt_out"
 
 python3 -c "
@@ -223,15 +277,16 @@ python3 - <<PY
 import zipfile, os, time
 
 src_mpp = '$TC_DIR/base.mpp'
+sa_mpp = '$TC_DIR/sa.mpp'
 dst_mpp = '$DST_MPP'
 tmp_dst = dst_mpp + '.tmp'
 root_dex = open('$B6_DIR/root_dex/classes.dex', 'rb').read()
 ext_mpe = open('$B6_DIR/ext_dex/classes.dex', 'rb').read()
 
-assert root_dex[:8] == b'dex\n038\x00'
-assert ext_mpe[:8] == b'dex\n039\x00'
+assert root_dex[:4] == b'dex\n'
+assert ext_mpe[:4] == b'dex\n'
 
-with zipfile.ZipFile(src_mpp, 'r') as zin, zipfile.ZipFile(tmp_dst, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
+with zipfile.ZipFile(src_mpp, 'r') as zin, zipfile.ZipFile(sa_mpp, 'r') as zsa, zipfile.ZipFile(tmp_dst, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
     orig_mf = zin.read('META-INF/MANIFEST.MF').decode('utf-8')
     lines = []
     now_ms = str(int(time.time() * 1000))
@@ -242,10 +297,10 @@ with zipfile.ZipFile(src_mpp, 'r') as zin, zipfile.ZipFile(tmp_dst, 'w', compres
                 continue
             skip_desc_cont = False
         if line.startswith('Name:'):
-            lines.append('Name: Google Maps + Live Blitzer.de Speed Cameras')
+            lines.append('Name: Google Maps + Android Auto + Live Blitzer.de')
         elif line.startswith('Description:'):
-            lines.append('Description: Live Blitzer.de speed traps, route-preview & navigation')
-            lines.append(' warnings, and Watcher Mode built into Ungoogled / microG Google Maps.')
+            lines.append('Description: Native Android Auto navigation + live Blitzer.de speed-trap')
+            lines.append(' alerts on phone & car head unit for Ungoogled / microG Google Maps.')
             skip_desc_cont = True
         elif line.startswith('Version:'):
             lines.append('Version: $BUNDLE_VERSION')
@@ -256,11 +311,20 @@ with zipfile.ZipFile(src_mpp, 'r') as zin, zipfile.ZipFile(tmp_dst, 'w', compres
     zout.writestr('META-INF/MANIFEST.MF', '\r\n'.join(lines) + '\r\n')
     zout.writestr('classes.dex', root_dex)
 
-    # Keep only the Kotlin module metadata and extensions/extension.mpe (no other apps' extensions or assets)
+    # Keep Kotlin module metadata from base.mpp
     for info in zin.infolist():
         fn = info.filename
         if fn.startswith('META-INF/') and fn.endswith('.kotlin_module'):
             zout.writestr(fn, zin.read(fn))
+
+    # Include Android Auto Waze-HUD & speed-limit icon resources required by CarAppServicePatch
+    waze_copied = 0
+    for info in zsa.infolist():
+        fn = info.filename
+        if fn.startswith('maps/waze/') and not fn.endswith('/'):
+            zout.writestr(fn, zsa.read(fn))
+            waze_copied += 1
+    assert waze_copied > 0, 'Missing maps/waze resources in sa.mpp'
 
     zout.writestr('extensions/extension.mpe', ext_mpe)
 
@@ -276,7 +340,7 @@ with zipfile.ZipFile(src_mpp, 'r') as zin, zipfile.ZipFile(tmp_dst, 'w', compres
             zout.writestr(rel, open(full, 'rb').read())
 
 os.replace(tmp_dst, dst_mpp)
-print("Built", dst_mpp, "size =", os.path.getsize(dst_mpp))
+print(f"Built {dst_mpp} size={os.path.getsize(dst_mpp)} waze_assets={waze_copied}")
 
 import datetime, json
 created_at = datetime.datetime.fromtimestamp(int(now_ms) / 1000, tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
@@ -286,8 +350,8 @@ bundle_meta = {
     'created_at': created_at,
     'description': (
         f'## [$BUNDLE_VERSION] ({date_only})\n\n'
-        'Live Blitzer.de speed cameras, route-preview & turn-by-turn warnings, Watcher Mode, '
-        'plus full Ungoogled Maps & microG-RE patches for Google Maps.'
+        'Upgraded to Google Maps 26.44.06.1006895251 with native non-root Android Auto support, '
+        'live Blitzer.de car-display alert cards, route-preview & turn-by-turn warnings, and Watcher Mode.'
     ),
     'download_url': '$BUNDLE_DOWNLOAD_URL',
     'signature_download_url': '',
