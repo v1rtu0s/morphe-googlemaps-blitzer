@@ -65,6 +65,7 @@ public final class MobileSpeedCameras {
     public static final String KEY_MAP_BUTTON = "mobile_speed_cameras_map_btn";
     public static final String KEY_NAV = "mobile_speed_cameras_nav";
     public static final String KEY_FILTER_REDLIGHT = "mobile_speed_cameras_filter_redlight";
+    public static final String KEY_MOBILE_ONLY = "mobile_speed_cameras_mobile_only";
     public static final String KEY_PROFILE = "mobile_speed_cameras_profile";
     public static final String KEY_MIN_CONFIRMS = "mobile_speed_cameras_min_confirms";
     public static final String KEY_POLICE = "mobile_speed_cameras_police";
@@ -121,24 +122,24 @@ public final class MobileSpeedCameras {
         return I18n.isGerman() ? MARKER_SIZE_LABELS_DE : MARKER_SIZE_LABELS;
     }
 
-    /** Four varied, high-contrast native map pin icon sets. */
+    /** Four distinct, high-contrast native map pin icon sets. */
     public static final int ICON_STYLE_BOLD = 0;
     public static final int ICON_STYLE_ALERT = 1;
     public static final int ICON_STYLE_CLASSIC = 2;
     public static final int ICON_STYLE_MINIMAL = 3;
 
     public static final String[] ICON_STYLE_LABELS = {
-            "Tactical symbols (recommended) · \u26A1 \uD83D\uDE90 \uD83D\uDEA6 \uD83D\uDCCF \uD83D\uDE93 \uD83D\uDCF8",
-            "Signal beacons · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83C\uDFA5",
-            "Geometric tags · \uD83D\uDD3A \uD83D\uDD36 \uD83D\uDEA6 \u2194\uFE0F \uD83D\uDD37 \uD83D\uDCF9",
-            "Compact clarity · \u2757 \uD83D\uDCE6 \uD83D\uDEA5 \u23F3 \uD83D\uDEE1\uFE0F \uD83D\uDD2D",
+            "Tactical radar (default) \u00B7 \u26A1 \uD83D\uDE90 \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDE93 \uD83D\uDCF8",
+            "Signal dots \u00B7 \uD83D\uDD34 \uD83D\uDFE0 \uD83D\uDFE3 \uD83D\uDFE1 \uD83D\uDD35 \u26AB",
+            "Monochrome HUD \u00B7 \u25C9 \u25C6 \u25B2 \u2756 \u2605 \u25CF",
+            "Precision optics \u00B7 \uD83C\uDFAF \uD83D\uDD3A \uD83D\uDEA5 \u2194\uFE0F \uD83D\uDEE1\uFE0F \uD83D\uDCF7",
     };
 
     private static final String[] ICON_STYLE_LABELS_DE = {
-            "Taktische Symbole (empfohlen) · \u26A1 \uD83D\uDE90 \uD83D\uDEA6 \uD83D\uDCCF \uD83D\uDE93 \uD83D\uDCF8",
-            "Signalleuchten · \uD83D\uDEA8 \uD83D\uDE9A \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDC6E \uD83C\uDFA5",
-            "Geometrische Marken · \uD83D\uDD3A \uD83D\uDD36 \uD83D\uDEA6 \u2194\uFE0F \uD83D\uDD37 \uD83D\uDCF9",
-            "Kompakte Klarheit · \u2757 \uD83D\uDCE6 \uD83D\uDEA5 \u23F3 \uD83D\uDEE1\uFE0F \uD83D\uDD2D",
+            "Taktischer Radar (Standard) \u00B7 \u26A1 \uD83D\uDE90 \uD83D\uDEA6 \u23F1\uFE0F \uD83D\uDE93 \uD83D\uDCF8",
+            "Farbpunkte \u00B7 \uD83D\uDD34 \uD83D\uDFE0 \uD83D\uDFE3 \uD83D\uDFE1 \uD83D\uDD35 \u26AB",
+            "Monochrom-HUD \u00B7 \u25C9 \u25C6 \u25B2 \u2756 \u2605 \u25CF",
+            "Pr\u00E4zisionsoptik \u00B7 \uD83C\uDFAF \uD83D\uDD3A \uD83D\uDEA5 \u2194\uFE0F \uD83D\uDEE1\uFE0F \uD83D\uDCF7",
     };
 
     static String[] iconStyleLabels() {
@@ -408,6 +409,7 @@ public final class MobileSpeedCameras {
     static volatile boolean MAP_BUTTON = ON;
     static volatile boolean NAV = ON;
     static volatile boolean FILTER_REDLIGHT = true;
+    static volatile boolean MOBILE_ONLY = false;
     static volatile boolean POLICE = true;
     static volatile boolean DEBUG_HUD = false;
     static volatile boolean WATCHER = false;
@@ -1332,6 +1334,10 @@ public final class MobileSpeedCameras {
         return prefs(c).getBoolean(KEY_FILTER_REDLIGHT, true);
     }
 
+    public static boolean mobileOnly(Context c) {
+        return prefs(c).getBoolean(KEY_MOBILE_ONLY, false);
+    }
+
     public static int profile(Context c) {
         int p = prefs(c).getInt(KEY_PROFILE, PROFILE_BALANCED);
         return Math.max(0, Math.min(PROFILE_LABELS.length - 1, p));
@@ -1439,6 +1445,23 @@ public final class MobileSpeedCameras {
             resetActiveNavAlert();
         }
         changedSettings(c, wasFiltered && !filterOut);
+    }
+
+    public static void setMobileOnly(Context c, boolean mobileOnly) {
+        boolean prev = MOBILE_ONLY;
+        prefs(c).edit().putBoolean(KEY_MOBILE_ONLY, mobileOnly).commit();
+        MOBILE_ONLY = mobileOnly;
+        invalidateMemoizedLists();
+        if (mobileOnly && activeWarnCam != null && activeWarnCam.kind == KIND_FIXED_SPEED) {
+            resetActiveNavAlert();
+        }
+        if (mobileOnly && watcherWakeCam != null && watcherWakeCam.kind == KIND_FIXED_SPEED) {
+            clearWatcherWake();
+        }
+        changedSettings(c, false);
+        if (prev != mobileOnly) {
+            SavedOnMap.refreshNow();
+        }
     }
 
     public static void setProfile(Context c, int p) {
@@ -1576,9 +1599,28 @@ public final class MobileSpeedCameras {
         return false;
     }
 
+    /** Keeps short 1-3 char ASCII codes (e.g. "RL", "CAM") or a single emoji/Unicode grapheme. */
+    static String normalizeCustomIconInput(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        boolean asciiShort = true;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch < 0x21 || ch > 0x7E) {
+                asciiShort = false;
+                break;
+            }
+        }
+        if (asciiShort) {
+            return s.length() <= 3 ? s : s.substring(0, 3);
+        }
+        return SavedPlaces.firstGrapheme(s);
+    }
+
     public static void setCustomIcon(Context c, int slot, String glyph) {
         if (slot < 0 || slot >= ICON_SLOT_COUNT) return;
-        String cleaned = glyph != null ? glyph.trim() : "";
+        String cleaned = normalizeCustomIconInput(glyph);
         SharedPreferences.Editor ed = prefs(c).edit();
         if (cleaned.isEmpty()) {
             ed.remove(KEY_CUSTOM_ICON_PREFIX + slot);
@@ -1665,46 +1707,46 @@ public final class MobileSpeedCameras {
 
     static String presetEmojiForSlot(int style, int slot) {
         switch (style) {
-            case ICON_STYLE_ALERT: // Signal beacons
+            case ICON_STYLE_ALERT: // Signal dots (matches alert ring colors)
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDE9A";  // enforcement truck/trailer
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
-                    case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F"; // stopwatch
-                    case ICON_SLOT_POLICE: return "\uD83D\uDC6E";   // police officer
-                    case ICON_SLOT_FIXED: return "\uD83C\uDFA5";    // mounted camera silhouette
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDC41\uFE0F"; // eye
-                    case ICON_SLOT_STOP: return "\u270B";           // raised hand
-                    default: return "\uD83D\uDEA8";                 // siren beacon
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDFE0";  // vivid orange disc
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDFE3"; // vivid purple disc
+                    case ICON_SLOT_DISTANCE: return "\uD83D\uDFE1"; // amber-gold disc
+                    case ICON_SLOT_POLICE: return "\uD83D\uDD35";   // police blue disc
+                    case ICON_SLOT_FIXED: return "\u26AB";          // dark charcoal disc
+                    case ICON_SLOT_FLOCK: return "\u26AA";          // neutral white disc
+                    case ICON_SLOT_STOP: return "\uD83D\uDED1";     // octagonal stop sign
+                    default: return "\uD83D\uDD34";                 // vivid red disc
                 }
-            case ICON_STYLE_CLASSIC: // Geometric tags
+            case ICON_STYLE_CLASSIC: // Monochrome HUD (flat geometric Unicode, zero emojis)
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDD36";  // orange diamond
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
-                    case ICON_SLOT_DISTANCE: return "\u2194\uFE0F"; // horizontal gap arrow
-                    case ICON_SLOT_POLICE: return "\uD83D\uDD37";   // blue diamond
-                    case ICON_SLOT_FIXED: return "\uD83D\uDCF9";    // mounted camcorder
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDD0D";    // scanner lens
-                    case ICON_SLOT_STOP: return "\u26A0\uFE0F";     // warning triangle
-                    default: return "\uD83D\uDD3A";                 // red triangle
+                    case ICON_SLOT_TRAILER: return "\u25C6";        // solid diamond
+                    case ICON_SLOT_REDLIGHT: return "\u25B2";       // solid warning triangle
+                    case ICON_SLOT_DISTANCE: return "\u2756";       // four-point corridor diamond
+                    case ICON_SLOT_POLICE: return "\u2605";         // sheriff star
+                    case ICON_SLOT_FIXED: return "\u25CF";          // calm solid dot
+                    case ICON_SLOT_FLOCK: return "\u25CE";          // concentric ALPR lens
+                    case ICON_SLOT_STOP: return "\u25BC";           // inverted stop triangle
+                    default: return "\u25C9";                       // radar fisheye target
                 }
-            case ICON_STYLE_MINIMAL: // Compact clarity
+            case ICON_STYLE_MINIMAL: // Precision optics
                 switch (slot) {
-                    case ICON_SLOT_TRAILER: return "\uD83D\uDCE6";  // roadside box
-                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA5"; // horizontal traffic light
-                    case ICON_SLOT_DISTANCE: return "\u23F3";       // hourglass timer
-                    case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F"; // shield
-                    case ICON_SLOT_FIXED: return "\uD83D\uDD2D";    // optical speed scope
-                    case ICON_SLOT_FLOCK: return "\uD83D\uDD0E";    // reader lens
-                    case ICON_SLOT_STOP: return "\u270B";           // raised hand
-                    default: return "\u2757";                       // bold exclamation
+                    case ICON_SLOT_TRAILER: return "\uD83D\uDD3A";  // upright red prism
+                    case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA5"; // horizontal signal bar
+                    case ICON_SLOT_DISTANCE: return "\u2194\uFE0F"; // interval span arrow
+                    case ICON_SLOT_POLICE: return "\uD83D\uDEE1\uFE0F"; // enforcement shield
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF7";    // matte fixed camera
+                    case ICON_SLOT_FLOCK: return "\uD83D\uDC41\uFE0F"; // plate reader eye
+                    case ICON_SLOT_STOP: return "\u2757";           // bold exclamation
+                    default: return "\uD83C\uDFAF";                 // radar target bullseye
                 }
-            default: // ICON_STYLE_BOLD (Tactical symbols)
+            default: // ICON_STYLE_BOLD (Tactical radar)
                 switch (slot) {
                     case ICON_SLOT_TRAILER: return "\uD83D\uDE90";  // enforcement van/trailer
                     case ICON_SLOT_REDLIGHT: return "\uD83D\uDEA6"; // vertical traffic light
-                    case ICON_SLOT_DISTANCE: return "\uD83D\uDCCF"; // distance gauge / ruler
+                    case ICON_SLOT_DISTANCE: return "\u23F1\uFE0F"; // interval stopwatch
                     case ICON_SLOT_POLICE: return "\uD83D\uDE93";   // patrol car
-                    case ICON_SLOT_FIXED: return "\uD83D\uDCF8";    // camera with yellow flash burst
+                    case ICON_SLOT_FIXED: return "\uD83D\uDCF8";    // camera with flash burst
                     case ICON_SLOT_FLOCK: return "\uD83D\uDCE1";    // ALPR radar dish
                     case ICON_SLOT_STOP: return "\u26A0\uFE0F";     // warning triangle
                     default: return "\u26A1";                       // high-contrast lightning flash
@@ -1999,6 +2041,7 @@ public final class MobileSpeedCameras {
         MAP_BUTTON = ON && mapButton(c);
         NAV = ON && onNav(c);
         FILTER_REDLIGHT = filterRedLight(c);
+        MOBILE_ONLY = mobileOnly(c);
         PROFILE = profile(c);
         SOURCE_MODE = sourceMode(c);
         MIN_CONFIRMS_IDX = minConfirmsIdx(c);
@@ -2458,7 +2501,7 @@ public final class MobileSpeedCameras {
         long qLat = Math.round(refLat * 8.0);
         long qLng = Math.round(refLng * 8.0);
         String key = System.identityHashCode(base) + ":" + MIN_CONFIRMS_IDX + ":"
-                + (FILTER_REDLIGHT ? 1 : 0) + ":" + (POLICE ? 1 : 0) + ":" + SOURCE_MODE + ":"
+                + (FILTER_REDLIGHT ? 1 : 0) + ":" + (MOBILE_ONLY ? 1 : 0) + ":" + (POLICE ? 1 : 0) + ":" + SOURCE_MODE + ":"
                 + (waze != null ? waze.size() : 0) + ":" + qLat + ":" + qLng;
         if (key.equals(memoizedSpotlightKey)) {
             return memoizedSpotlightCams;
@@ -2535,7 +2578,7 @@ public final class MobileSpeedCameras {
                                               boolean filterRedLight, boolean allowPolice) {
         if (cam.kind == KIND_MOBILE_REDLIGHT && filterRedLight) return false;
         if (cam.kind == KIND_POLICE && !allowPolice) return false;
-        if (cam.kind == KIND_FIXED_SPEED && SOURCE_MODE < SOURCE_BLITZER_ALL) return false;
+        if (cam.kind == KIND_FIXED_SPEED && (MOBILE_ONLY || SOURCE_MODE < SOURCE_BLITZER_ALL)) return false;
         if (cam.kind != KIND_POLICE && cam.kind != KIND_FIXED_SPEED && cam.confirmations < minConfs) return false;
         return true;
     }
@@ -2607,7 +2650,7 @@ public final class MobileSpeedCameras {
                 + ":" + System.identityHashCode(OsmRoadMatcher.cachedRoadTile)
                 + ":" + (nav ? 1 : 0) + ":" + (routePreview ? 1 : 0) + ":" + (WATCHER ? 1 : 0) + ":"
                 + (MAP ? 1 : 0) + ":" + (hasScannedInSession ? 1 : 0) + ":" + MIN_CONFIRMS_IDX + ":" + mapAnchorEpoch + ":"
-                + (FILTER_REDLIGHT ? 1 : 0) + ":" + (POLICE ? 1 : 0) + ":" + SOURCE_MODE + ":"
+                + (FILTER_REDLIGHT ? 1 : 0) + ":" + (MOBILE_ONLY ? 1 : 0) + ":" + (POLICE ? 1 : 0) + ":" + SOURCE_MODE + ":"
                 + RENDER_MODE + ":" + MARKER_SIZE + ":" + ICON_STYLE + ":" + ICON_OVERRIDE_GEN + ":"
                 + navRouteState + ":" + qNavAlong + ":" + alertId + ":"
                 + (waze != null ? waze.size() : 0) + ":" + qAnchorLat + ":" + qAnchorLng;

@@ -531,8 +531,8 @@ public final class CustomizationActivity extends Activity {
             mobileMapBtn.setChecked(MobileSpeedCameras.mapButton(this));
             View mobileMapBtnRow = toggleRow(
                     I18n.tr("Watcher button on map", "W\u00E4chter-Taste auf der Karte"),
-                    I18n.tr("Floating radar button to toggle background Watcher Mode (wakes screen when approaching a trap) and scan nearby",
-                            "Schwebende Radar-Taste f\u00FCr den Hintergrund-W\u00E4chter-Modus (weckt den Bildschirm bei Blitzern) und Umkreissuche"),
+                    I18n.tr("Floating radar button: tap for Watcher mode & nearby scan, hold to toggle mobile-only traps",
+                            "Schwebende Radar-Taste: Tippen f\u00FCr W\u00E4chter-Modus & Suche, halten f\u00FCr Nur-Mobil-Filter"),
                     mobileMapBtn);
             body.addView(mobileMapBtnRow);
 
@@ -661,6 +661,15 @@ public final class CustomizationActivity extends Activity {
                     }));
             body.addView(confRow);
 
+            Switch mobileOnly = new Switch(this);
+            mobileOnly.setChecked(MobileSpeedCameras.mobileOnly(this));
+            View mobileOnlyRow = toggleRow(
+                    I18n.tr("Only mobile speed traps", "Nur mobile Blitzer"),
+                    I18n.tr("Show and highlight only mobile traps and trailers (hide fixed speed cameras; tip: hold radar button on map)",
+                            "Nur mobile Blitzer und Anh\u00E4nger anzeigen und hervorheben (feste Blitzer ausblenden; Tipp: Radar-Taste auf der Karte halten)"),
+                    mobileOnly);
+            body.addView(mobileOnlyRow);
+
             Switch mobileRedLight = new Switch(this);
             mobileRedLight.setChecked(MobileSpeedCameras.filterRedLight(this));
             View mobileRedLightRow = toggleRow(
@@ -714,6 +723,7 @@ public final class CustomizationActivity extends Activity {
                 setRowEnabled(sourceRow, null, on);
                 setRowEnabled(profileRow, null, on);
                 setRowEnabled(confRow, null, on);
+                setRowEnabled(mobileOnlyRow, mobileOnly, on);
                 setRowEnabled(mobileRedLightRow, mobileRedLight, on);
                 setRowEnabled(mobilePoliceRow, mobilePolice, on);
                 setRowEnabled(mobileDebugHudRow, mobileDebugHud, on);
@@ -741,6 +751,7 @@ public final class CustomizationActivity extends Activity {
                 }
             });
             mobileBatterySaver.setOnCheckedChangeListener((CompoundButton b, boolean on) -> MobileSpeedCameras.setBatterySaver(this, on));
+            mobileOnly.setOnCheckedChangeListener((CompoundButton b, boolean on) -> MobileSpeedCameras.setMobileOnly(this, on));
             mobileRedLight.setOnCheckedChangeListener((CompoundButton b, boolean on) -> MobileSpeedCameras.setFilterRedLight(this, on));
             mobilePolice.setOnCheckedChangeListener((CompoundButton b, boolean on) -> MobileSpeedCameras.setIncludePolice(this, on));
             mobileDebugHud.setOnCheckedChangeListener((CompoundButton b, boolean on) -> MobileSpeedCameras.setDebugHud(this, on));
@@ -1149,61 +1160,141 @@ public final class CustomizationActivity extends Activity {
     private void showCustomPinIconPicker(int slot, Runnable onChanged) {
         float dp = getResources().getDisplayMetrics().density;
         int pad = Math.round(18 * dp);
+
+        ScrollView scroller = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, Math.round(12 * dp), pad, 0);
+        box.setPadding(pad, Math.round(12 * dp), pad, Math.round(4 * dp));
+        scroller.addView(box);
+
+        String preset = MobileSpeedCameras.presetEmojiForSlot(MobileSpeedCameras.iconStyle(this), slot);
+        String current = MobileSpeedCameras.customIcon(this, slot);
+        String initial = current.isEmpty() ? preset : current;
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        topRow.setPadding(0, 0, 0, Math.round(12 * dp));
+
+        TextView preview = new TextView(this);
+        int badgeSize = Math.round(48 * dp);
+        preview.setGravity(Gravity.CENTER);
+        preview.setTextColor(0xFFFFFFFF);
+        preview.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
+        badgeBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        badgeBg.setColor(0xFF00796B);
+        badgeBg.setStroke(Math.round(1.5f * dp), dark ? 0xFFE0F2F1 : 0xFFFFFFFF);
+        preview.setBackground(badgeBg);
+        topRow.addView(preview, new LinearLayout.LayoutParams(badgeSize, badgeSize));
+
+        LinearLayout inputCol = new LinearLayout(this);
+        inputCol.setOrientation(LinearLayout.VERTICAL);
+        inputCol.setPadding(Math.round(14 * dp), 0, 0, 0);
 
         TextView hint = new TextView(this);
         hint.setText(I18n.tr(
-                "Type or paste any symbol or emoji from your keyboard, or tap a suggestion:",
-                "Beliebiges Symbol oder Emoji eingeben/einf\u00FCgen oder einen Vorschlag antippen:"));
-        hint.setTextSize(13f);
-        hint.setPadding(0, 0, 0, Math.round(10 * dp));
-        box.addView(hint);
+                "Tap a style below or type any symbol, emoji, or 1\u20133 letter tag:",
+                "Symbol unten antippen oder Emoji, Zeichen oder 1\u20133 Zeichen eingeben:"));
+        hint.setTextColor(summary());
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        hint.setPadding(0, 0, 0, Math.round(4 * dp));
+        inputCol.addView(hint);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         android.widget.EditText field = new android.widget.EditText(this);
         field.setSingleLine(true);
-        field.setTextSize(24f);
-        field.setGravity(android.view.Gravity.CENTER);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setHint(preset);
         field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(16)});
-        String preset = MobileSpeedCameras.presetEmojiForSlot(MobileSpeedCameras.iconStyle(this), slot);
-        String current = MobileSpeedCameras.customIcon(this, slot);
-        field.setText(current.isEmpty() ? preset : current);
-        row.addView(field, new LinearLayout.LayoutParams(Math.round(64 * dp), -2));
+        inputCol.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        topRow.addView(inputCol, new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(topRow);
 
-        String[] suggestions = {
-                "\u26A1", "\uD83D\uDCF8", "\uD83C\uDFA5", "\uD83D\uDCF9", "\uD83D\uDD2D",
-                "\uD83D\uDEA6", "\uD83D\uDEA5", "\uD83D\uDEA8", "\uD83D\uDE90", "\uD83D\uDE9A", "\uD83D\uDCE6",
-                "\uD83D\uDCCF", "\u23F1\uFE0F", "\u23F3", "\u2194\uFE0F",
-                "\uD83D\uDE93", "\uD83D\uDC6E", "\uD83D\uDEE1\uFE0F",
-                "\uD83D\uDCE1", "\uD83D\uDD0D", "\uD83D\uDD0E", "\uD83D\uDC41\uFE0F",
-                "\uD83D\uDD3A", "\uD83D\uDD36", "\uD83D\uDD37", "\u2757", "\u26A0\uFE0F", "\u270B",
-                "\uD83D\uDFE0", "\uD83D\uDFE1", "\uD83D\uDFE2", "\uD83D\uDD35", "\uD83D\uDFE3", "\uD83D\uDFE7",
+        Runnable syncPreview = () -> {
+            String raw = field.getText().toString();
+            String norm = MobileSpeedCameras.normalizeCustomIconInput(raw);
+            String shown = norm.isEmpty() ? preset : norm;
+            preview.setText(shown);
+            boolean asciiTag = shown.length() >= 2 && shown.charAt(0) >= 0x21 && shown.charAt(0) <= 0x7E;
+            preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, asciiTag ? (shown.length() >= 3 ? 13f : 15.5f) : 21f);
         };
-        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout picks = new LinearLayout(this);
-        for (String sym : suggestions) {
-            TextView t = new TextView(this);
-            t.setText(sym);
-            t.setTextSize(22f);
-            t.setGravity(android.view.Gravity.CENTER);
-            t.setPadding(Math.round(7 * dp), Math.round(6 * dp), Math.round(7 * dp), Math.round(6 * dp));
-            t.setOnClickListener(v -> field.setText(sym));
-            picks.addView(t);
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { syncPreview.run(); }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        field.setText(initial);
+        field.setSelection(field.getText().length());
+        syncPreview.run();
+
+        String[] groupTitles = {
+                I18n.tr("Monochrome HUD", "Monochrom-HUD"),
+                I18n.tr("Signal dots", "Farbpunkte"),
+                I18n.tr("Radar & signals", "Radar & Signale"),
+                I18n.tr("Vehicles & short tags", "Fahrzeuge & K\u00FCrzel"),
+        };
+        String[][] groupGlyphs = {
+                {"\u25C9", "\u25C6", "\u25B2", "\u2756", "\u2605", "\u25CF", "\u25CE", "\u25BC", "\u25A0", "\u2726", "\u271A", "\u2316"},
+                {"\uD83D\uDD34", "\uD83D\uDFE0", "\uD83D\uDFE3", "\uD83D\uDFE1", "\uD83D\uDD35", "\u26AB", "\u26AA", "\uD83D\uDFE2", "\uD83D\uDED1"},
+                {"\u26A1", "\uD83D\uDEA8", "\uD83C\uDFAF", "\uD83D\uDCF8", "\uD83D\uDCF7", "\uD83D\uDEA6", "\uD83D\uDEA5", "\u23F1\uFE0F", "\uD83D\uDCE1", "\uD83D\uDEE1\uFE0F", "\u26A0\uFE0F", "\u2757"},
+                {"\uD83D\uDE90", "\uD83D\uDE93", "\uD83C\uDFCD\uFE0F", "\uD83D\uDC41\uFE0F", "\uD83D\uDCCD", "\uD83D\uDEA9", "\u2B50", "M", "T", "RL", "P", "F"},
+        };
+
+        int chipBgColor = dark ? 0x18FFFFFF : 0x0F000000;
+        int chipStrokeColor = dark ? 0x28FFFFFF : 0x18000000;
+        int chipMinW = Math.round(40 * dp);
+        int chipH = Math.round(40 * dp);
+        int chipMargin = Math.round(6 * dp);
+
+        for (int g = 0; g < groupTitles.length; g++) {
+            TextView label = new TextView(this);
+            label.setText(groupTitles[g]);
+            label.setTextColor(accent());
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            label.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            label.setPadding(0, Math.round(8 * dp), 0, Math.round(5 * dp));
+            box.addView(label);
+
+            android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+            scroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout picks = new LinearLayout(this);
+            picks.setOrientation(LinearLayout.HORIZONTAL);
+            picks.setPadding(0, Math.round(2 * dp), 0, Math.round(4 * dp));
+
+            for (String sym : groupGlyphs[g]) {
+                TextView chip = new TextView(this);
+                chip.setText(sym);
+                boolean isCode = sym.length() <= 3 && sym.charAt(0) >= 'A' && sym.charAt(0) <= 'Z';
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCode ? 13.5f : 19f);
+                chip.setTypeface(Typeface.create(isCode ? "sans-serif-medium" : "sans-serif", isCode ? Typeface.BOLD : Typeface.NORMAL));
+                chip.setTextColor(text());
+                chip.setGravity(Gravity.CENTER);
+                chip.setMinimumWidth(chipMinW);
+                chip.setPadding(Math.round(9 * dp), 0, Math.round(9 * dp), 0);
+                android.graphics.drawable.GradientDrawable bgDrawable = new android.graphics.drawable.GradientDrawable();
+                bgDrawable.setCornerRadius(Math.round(10 * dp));
+                bgDrawable.setColor(chipBgColor);
+                bgDrawable.setStroke(Math.round(1 * dp), chipStrokeColor);
+                chip.setBackground(bgDrawable);
+                chip.setOnClickListener(v -> {
+                    field.setText(sym);
+                    field.setSelection(field.getText().length());
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, chipH);
+                lp.rightMargin = chipMargin;
+                picks.addView(chip, lp);
+            }
+            scroll.addView(picks);
+            box.addView(scroll);
         }
-        scroll.addView(picks);
-        row.addView(scroll, new LinearLayout.LayoutParams(0, -2, 1f));
-        box.addView(row);
 
         int theme = dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
         new AlertDialog.Builder(this, theme)
                 .setTitle(MobileSpeedCameras.iconSlotLabels()[slot])
-                .setView(box)
+                .setView(scroller)
                 .setPositiveButton(I18n.save(), (d, w) -> {
-                    String g = SavedPlaces.firstGrapheme(field.getText().toString().trim());
+                    String g = MobileSpeedCameras.normalizeCustomIconInput(field.getText().toString());
                     MobileSpeedCameras.setCustomIcon(this, slot, g.equals(preset) ? "" : g);
                     onChanged.run();
                 })
